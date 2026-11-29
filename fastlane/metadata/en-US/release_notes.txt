@@ -1,1 +1,4 @@
-
+- Switching between Reader and Source keeps your place in the document.
+- Documents you paste or download are named after their first heading.
+- Tables spread their columns across the available width.
+- Link underlines stay continuous in Chinese, Japanese and Korean text with mixed spacing.
