@@ -10,6 +10,33 @@ import Testing
     import UIKit
 #endif
 
+@Test func headingAlignmentDefaultsToLeadingAndSupportsOverrides() throws {
+    let title = "Does RL Make a Model Harder to Train Next Time?"
+    var document = DocumentParser.parse("# " + title)
+    let width: CGFloat = 366
+    func firstLine(_ style: RenderStyle) throws -> (text: String, width: CGFloat, x: CGFloat) {
+        let layout = DocumentTypesetter.layout(document, width: width, style: style.typography, insets: .zero)
+        let paragraph = try #require(layout.paragraphs.first?.paragraph)
+        let line = try #require(paragraph.lines.first)
+        let text = (paragraph.attributed.string as NSString).substring(with: line.range)
+        return (
+            text.trimmingCharacters(in: .whitespaces), line.width,
+            line.origin.x + line.offset(forStringIndex: line.range.location)
+        )
+    }
+
+    let leading = try firstLine(RenderStyle())
+    #expect(leading.text == "Does RL Make a Model")
+    #expect(leading.x == 0 && leading.width < width - 30)
+    let preset = try TypographyPreset(id: "headings", name: "Headings", toml: "[profile]\nheading_align = \"justify\"")
+    let justified = try firstLine(RenderStyle(preset: preset))
+    #expect(abs(justified.width - width) < 0.1)
+    let centered = try firstLine(RenderStyle(preset: preset, headingAlignment: .centered))
+    #expect(centered.x > 0)
+    document.blocks[0].alignment = .leading
+    #expect(try firstLine(RenderStyle(preset: preset, headingAlignment: .centered)).x == 0)
+}
+
 @Test func profileFontSizesMatchNativeNearestAwayRoundingBeforeFaceScaling() throws {
     // Nearest-away rounding: 14.96 rounds up, and 22.5 rounds away from zero.
     for (size, scale, expected) in [(16.0, 1.0, 14.0), (17.0, 1.0, 15.0), (16.0, 1.25, 18.0)] {

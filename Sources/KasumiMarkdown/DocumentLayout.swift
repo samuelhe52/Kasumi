@@ -306,7 +306,7 @@ enum DocumentTypesetter {
                 headingCounts[slug] = duplicate + 1
                 y += place(
                     attributed(block.runs, size: fontSize, heading: true, headingLevel: block.level), x: left, y: y,
-                    width: measure, size: size, alignment: block.alignment ?? style.alignment)
+                    width: measure, size: size, alignment: block.alignment ?? style.headingAlignment)
                 y += size * style.headingSpaceAfter
             } else if block.kind == .image {
                 y += place(

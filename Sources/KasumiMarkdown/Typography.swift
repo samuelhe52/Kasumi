@@ -14,6 +14,7 @@ struct Typography: Codable, Equatable, Sendable {
     var hanFamily = "Songti SC"
     var codeFamily = ""
     var alignment: ParagraphAlignment = .justified
+    var headingAlignment: ParagraphAlignment = .leading
     var paragraphIndent = false
     var hangingPunctuation = true
     var narrowMeasureRagged = true
@@ -28,9 +29,9 @@ struct Typography: Codable, Equatable, Sendable {
     var readerImages: ReaderImageCache?
     init() {}
     private enum CodingKeys: String, CodingKey {
-        case size, lineSpacing, latinFamily, hanFamily, codeFamily, alignment, paragraphIndent, hangingPunctuation,
-            narrowMeasureRagged, narrowMeasureEm, widthLimit, limitWidth, dark, mermaidEnabled, profileValues,
-            lightThemeID, darkThemeID
+        case size, lineSpacing, latinFamily, hanFamily, codeFamily, alignment, headingAlignment, paragraphIndent,
+            hangingPunctuation, narrowMeasureRagged, narrowMeasureEm, widthLimit, limitWidth, dark, mermaidEnabled,
+            profileValues, lightThemeID, darkThemeID
     }
     init(from decoder: Decoder) throws {
         self.init()
@@ -41,6 +42,7 @@ struct Typography: Codable, Equatable, Sendable {
         hanFamily = try values.decodeIfPresent(String.self, forKey: .hanFamily) ?? hanFamily
         codeFamily = try values.decodeIfPresent(String.self, forKey: .codeFamily) ?? codeFamily
         alignment = try values.decodeIfPresent(ParagraphAlignment.self, forKey: .alignment) ?? alignment
+        headingAlignment = try values.decodeIfPresent(ParagraphAlignment.self, forKey: .headingAlignment) ?? headingAlignment
         paragraphIndent = try values.decodeIfPresent(Bool.self, forKey: .paragraphIndent) ?? paragraphIndent
         hangingPunctuation = try values.decodeIfPresent(Bool.self, forKey: .hangingPunctuation) ?? hangingPunctuation
         narrowMeasureRagged = try values.decodeIfPresent(Bool.self, forKey: .narrowMeasureRagged) ?? narrowMeasureRagged
@@ -125,11 +127,10 @@ struct Typography: Codable, Equatable, Sendable {
         result.hangingPunctuation = values.resolved(.hangingPunctuation).flag!
         result.narrowMeasureRagged = values.resolved(.autoRaggedNarrow).flag!
         result.narrowMeasureEm = values.resolved(.autoRaggedMeasureEm).number!
-        switch values.resolved(.bodyAlign).string {
-        case "left": result.alignment = .leading
-        case "center": result.alignment = .centered
-        default: result.alignment = .justified
-        }
+        result.alignment =
+            TypographyAlignment(rawValue: values.resolved(.bodyAlign).string ?? "")?.paragraphAlignment ?? .justified
+        result.headingAlignment =
+            TypographyAlignment(rawValue: values.resolved(.headingAlign).string ?? "")?.paragraphAlignment ?? .leading
         return result
     }
 

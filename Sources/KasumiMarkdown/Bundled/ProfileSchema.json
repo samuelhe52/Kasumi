@@ -494,6 +494,20 @@
     "step": null
   },
   {
+    "id": "heading_align",
+    "label": "Heading alignment",
+    "kind": "choice",
+    "defaultValue": "left",
+    "choices": [
+      "justify",
+      "left",
+      "center"
+    ],
+    "parserRange": null,
+    "guiRange": null,
+    "step": null
+  },
+  {
     "id": "hanging_punctuation",
     "label": "Hanging punctuation",
     "kind": "flag",

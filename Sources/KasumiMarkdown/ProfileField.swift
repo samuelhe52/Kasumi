@@ -34,6 +34,7 @@ enum ProfileField: String, CaseIterable, Codable, Identifiable, Sendable {
     case firstLineIndent = "first_line_indent"
     case paraSpaceBetween = "para_space_between"
     case bodyAlign = "body_align"
+    case headingAlign = "heading_align"
     case hangingPunctuation = "hanging_punctuation"
     case autoRaggedNarrow = "auto_ragged_narrow"
     case autoRaggedMeasureEm = "auto_ragged_measure_em"

@@ -50,7 +50,7 @@ fileprivate let nativeProfileFactories: [ProfileFactoryExpectation] = [
 
 @Test func profileFactoriesPreserveAllSevenNativeSparseBundles() throws {
     #expect(BuiltinProfiles.all.map(\.id) == nativeProfileFactories.map(\.id))
-    #expect(ProfileField.allCases.count == 49)
+    #expect(ProfileField.allCases.count == 50)
     var explicitValues = 0
     for expected in nativeProfileFactories {
         let profile = try #require(BuiltinProfiles.all.first { $0.id == expected.id })
@@ -86,15 +86,16 @@ fileprivate let nativeProfileFactories: [ProfileFactoryExpectation] = [
         .raggedCodeFraction: .number(0.45), .hanBaseline: .number(0), .headingHanBaseline: .number(0),
         .latinFamily: .string(""), .hanFamily: .string(""), .codeFamily: .string(""),
         .paraSeparation: .string("space"), .firstLineIndent: .number(0), .paraSpaceBetween: .number(0.75),
-        .bodyAlign: .string("justify"), .hangingPunctuation: .flag(true), .autoRaggedNarrow: .flag(true),
+        .bodyAlign: .string("justify"), .headingAlign: .string("left"),
+        .hangingPunctuation: .flag(true), .autoRaggedNarrow: .flag(true),
         .autoRaggedMeasureEm: .number(20), .punctStrategy: .string("faithful"),
         .cjkItalicFace: .string("kai"), .cjkStrongFace: .string("black"), .cjkPunctFace: .string("simsong"),
         .mathFont: .string("newcm-regular"), .mathRadicalGap: .number(1), .mathFracBarOverhang: .number(0),
         .footnoteMarkSep: .number(0.3), .printBodySize: .number(10.5),
         .markerInset: .number(0.5), .listMarkerGap: .number(8), .listBulletSize: .number(0.3), .quoteBarGap: .number(17)
     ]
-    #expect(expected.count == 49)
-    #expect(ProfileSchema.specifications.count == 49)
+    #expect(expected.count == 50)
+    #expect(ProfileSchema.specifications.count == 50)
     for (field, value) in expected {
         #expect(ProfileValues().resolved(field) == value, "Native nil fallback for \(field.rawValue)")
     }
