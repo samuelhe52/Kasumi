@@ -194,6 +194,12 @@ import Testing
         return pixels
     }
 
+    @Test func nativeFindExposesTheSearchedViewForWrapFeedback() {
+        let reader = MarkdownReaderView(frame: .zero)
+        let container: any NSTextFinderBarContainer = reader.find
+        #expect(container.contentView?() === reader.canvas)
+    }
+
     @Test func nativeFindPaintsOnlyTheMatchOnThePageAndInAScrolledTable() async throws {
         let (reader, window) = try await reader(
             markdown: """

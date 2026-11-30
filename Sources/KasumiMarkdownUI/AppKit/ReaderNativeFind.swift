@@ -114,7 +114,7 @@ import os
         }
     }
 
-    var contentView: NSView? { owner?.canvas }
+    func contentView() -> NSView? { owner?.canvas }
     func findBarViewDidChangeHeight() { owner?.nativeFindBarContainer.findBarViewDidChangeHeight() }
 }
 
