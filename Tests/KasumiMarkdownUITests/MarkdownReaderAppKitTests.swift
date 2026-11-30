@@ -200,6 +200,37 @@ import Testing
         #expect(container.contentView?() === reader.canvas)
     }
 
+    @Test func nativeFindNavigationKeepsTheSearchFieldFocused() async throws {
+        let (reader, window) = try await reader(
+            markdown: "A match.\n\nAnother match.", size: CGSize(width: 550, height: 300))
+        defer { window.contentView = nil }
+        try #require(reader.presentFind())
+        let bar = try #require(reader.find.findBarView)
+        func searchField(in view: NSView) -> NSSearchField? {
+            if let field = view as? NSSearchField { return field }
+            return view.subviews.lazy.compactMap { searchField(in: $0) }.first
+        }
+        let field = try #require(searchField(in: bar))
+        try #require(window.makeFirstResponder(field))
+        let editor = try #require(field.currentEditor())
+        (editor as? NSTextView)?.insertText("match", replacementRange: editor.selectedRange)
+        let caret = editor.selectedRange
+        let string = reader.canvas.semanticString
+        let first = string.range(of: "match")
+        let second = string.range(of: "match", options: .backwards)
+        let steps: [(NSTextFinder.Action, NSRange)] = [
+            (.nextMatch, first), (.nextMatch, second), (.previousMatch, first),
+        ]
+        for (action, expected) in steps {
+            reader.performFindAction(action)
+            #expect(window.firstResponder === editor)
+            // Typing after Return continues the query rather than replacing it.
+            #expect(field.stringValue == "match")
+            #expect(editor.selectedRange == caret)
+            #expect(reader.find.firstSelectedRange == expected)
+        }
+    }
+
     @Test func nativeFindPaintsOnlyTheMatchOnThePageAndInAScrolledTable() async throws {
         let (reader, window) = try await reader(
             markdown: """

@@ -683,9 +683,13 @@ import os
             return
         }
         if action == .hideFindInterface { dismissFind(); return }
-        // Commit any active find field and make the reader the native find
-        // client before dispatching a scene command from another pane.
-        window?.makeFirstResponder(canvas)
+        // A command from another pane commits its active Find field and makes
+        // this reader the native Find client. This reader's own Find bar already
+        // drives its client, so its field keeps focus, query and caret.
+        let editsOwnFindBar = find.findBarView.map {
+            (window?.firstResponder as? NSView)?.isDescendant(of: $0) == true
+        } ?? false
+        if !editsOwnFindBar { window?.makeFirstResponder(canvas) }
         guard validateFindAction(action) else { return }
         clearFind()
         find.finder.performAction(action)
