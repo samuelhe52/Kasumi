@@ -62,22 +62,27 @@ fileprivate struct PaginationSnapshot: Decodable {
 }
 
 @Test func paginationKeepsAtLeastTwoProseLinesAcrossBreaks() throws {
-    func ranges(prefix: CGFloat, lineCount: Int, pageHeight: CGFloat) throws -> [Range<CGFloat>] {
+    func ranges(prefix: CGFloat, lineHeights: [CGFloat], pageHeight: CGFloat) throws -> [Range<CGFloat>] {
         var bands: [PaginationBand] = prefix > 0 ? [.init(range: 0..<prefix)] : []
-        for index in 0..<lineCount {
-            let top = prefix + CGFloat(index * 20)
-            bands.append(.init(range: top..<(top + 20), proseLine: .init(paragraph: 0, index: index, count: lineCount)))
+        var top = prefix
+        for (index, height) in lineHeights.enumerated() {
+            let line = PaginationBand.ProseLine(paragraph: 0, index: index, count: lineHeights.count)
+            bands.append(.init(range: top..<(top + height), proseLine: line))
+            top += height
         }
-        return try DocumentPaginator.pages(
-            bands: bands, height: prefix + CGFloat(lineCount * 20), contentHeight: pageHeight
-        ).map(\.range)
+        return try DocumentPaginator.pages(bands: bands, height: top, contentHeight: pageHeight).map(\.range)
     }
 
-    #expect(try ranges(prefix: 60, lineCount: 4, pageHeight: 80) == [0..<60, 60..<140])
-    #expect(try ranges(prefix: 20, lineCount: 4, pageHeight: 80) == [0..<60, 60..<100])
-    #expect(try ranges(prefix: 20, lineCount: 3, pageHeight: 60) == [0..<20, 20..<80])
-    #expect(try ranges(prefix: 0, lineCount: 7, pageHeight: 60) == [0..<60, 60..<100, 100..<140])
-    #expect(try ranges(prefix: 0, lineCount: 3, pageHeight: 40) == [0..<40, 40..<60])
+    #expect(try ranges(prefix: 60, lineHeights: [20, 20, 20, 20], pageHeight: 80) == [0..<60, 60..<140])
+    #expect(try ranges(prefix: 20, lineHeights: [20, 20, 20, 20], pageHeight: 80) == [0..<60, 60..<100])
+    #expect(try ranges(prefix: 20, lineHeights: [20, 20, 20], pageHeight: 60) == [0..<20, 20..<80])
+    #expect(
+        try ranges(prefix: 0, lineHeights: Array(repeating: 20, count: 7), pageHeight: 60) == [
+            0..<60, 60..<100, 100..<140
+        ])
+    #expect(try ranges(prefix: 0, lineHeights: [20, 20, 20], pageHeight: 40) == [0..<40, 40..<60])
+    let tallLinePages = try ranges(prefix: 60, lineHeights: [15, 15, 75], pageHeight: 100)
+    #expect(tallLinePages == [0..<90, 90..<165])
 }
 
 @Test func pdfPagesRetainEveryParagraphAndFooter() throws {

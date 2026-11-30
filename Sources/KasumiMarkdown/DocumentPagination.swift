@@ -21,6 +21,12 @@ struct PaginationBand {
 }
 
 enum DocumentPaginator {
+    private struct IndivisibleBand {
+        var range: Range<CGFloat>
+        var firstProseLine: PaginationBand.ProseLine?
+        var lastProseLine: PaginationBand.ProseLine?
+    }
+
     static func pages(for layout: DocumentLayout, contentHeight: CGFloat) throws -> [DocumentPageSlice] {
         var bands: [PaginationBand] = []
         for (paragraph, item) in layout.paragraphs.enumerated() {
@@ -55,16 +61,20 @@ enum DocumentPaginator {
             })
         else { throw DocumentExportError.invalidGeometry }
         let sorted = bands.sorted { $0.range.lowerBound < $1.range.lowerBound }
-        var indivisible: [PaginationBand] = []
+        var indivisible: [IndivisibleBand] = []
         var pendingKeep = false
         for band in sorted where !band.range.isEmpty {
             let overlaps = indivisible.last.map { band.range.lowerBound < $0.range.upperBound } ?? false
             if let last = indivisible.indices.last, pendingKeep || overlaps {
                 let prior = indivisible[last].range
                 indivisible[last].range = prior.lowerBound..<max(prior.upperBound, band.range.upperBound)
-                if indivisible[last].proseLine == nil { indivisible[last].proseLine = band.proseLine }
+                if let line = band.proseLine {
+                    if indivisible[last].firstProseLine == nil { indivisible[last].firstProseLine = line }
+                    indivisible[last].lastProseLine = line
+                }
             } else {
-                indivisible.append(band)
+                indivisible.append(
+                    IndivisibleBand(range: band.range, firstProseLine: band.proseLine, lastProseLine: band.proseLine))
             }
             pendingKeep = (overlaps && pendingKeep) || band.keepWithNext
         }
@@ -75,15 +85,15 @@ enum DocumentPaginator {
         var pages: [DocumentPageSlice] = []
         var bandIndex = 0
         var codeIndex = 0
-        while start < end {
+        func continuationHeader(at start: CGFloat, codeIndex: inout Int) -> Range<CGFloat>? {
             while codeIndex < codeBlocks.count, codeBlocks[codeIndex].block.frame.maxY <= start { codeIndex += 1 }
-            var header: Range<CGFloat>?
-            if codeIndex < codeBlocks.count {
-                let block = codeBlocks[codeIndex].block
-                if block.captionFrame != nil, block.frame.minY < start, start < block.frame.maxY {
-                    header = block.frame.minY..<block.contentFrame.minY
-                }
-            }
+            guard codeIndex < codeBlocks.count else { return nil }
+            let block = codeBlocks[codeIndex].block
+            guard block.captionFrame != nil, block.frame.minY < start, start < block.frame.maxY else { return nil }
+            return block.frame.minY..<block.contentFrame.minY
+        }
+        while start < end {
+            let header = continuationHeader(at: start, codeIndex: &codeIndex)
             let headerHeight = header.map { $0.upperBound - $0.lowerBound } ?? 0
             var cut = min(end, start + max(0, contentHeight - headerHeight))
             while bandIndex < indivisible.count, indivisible[bandIndex].range.upperBound <= start { bandIndex += 1 }
@@ -99,20 +109,26 @@ enum DocumentPaginator {
                 if headerHeight > 0, bandIndex == firstBand, cut <= band.lowerBound {
                     cut = band.upperBound
                 }
-                if bandIndex > firstBand, let next = indivisible[bandIndex].proseLine, next.index > 0 {
-                    let first = indivisible[firstBand].proseLine
+                if bandIndex > firstBand, let next = indivisible[bandIndex].firstProseLine, next.index > 0 {
+                    let first = indivisible[firstBand].firstProseLine
                     let firstLine = if let first, first.paragraph == next.paragraph { first.index } else { 0 }
                     var boundary = bandIndex
-                    while boundary > firstBand, let line = indivisible[boundary].proseLine,
+                    while boundary > firstBand, let line = indivisible[boundary].firstProseLine,
                         line.paragraph == next.paragraph, line.index > firstLine,
                         line.index - firstLine < 2 || line.count - line.index < 2
                     {
                         boundary -= 1
                     }
-                    // Keep the original cut when no legal split fits the page's first paragraph.
                     if boundary > firstBand, boundary < bandIndex {
-                        bandIndex = boundary
-                        cut = indivisible[boundary].range.lowerBound
+                        let nextStart = indivisible[boundary].range.lowerBound
+                        var nextCodeIndex = codeIndex
+                        let nextHeader = continuationHeader(at: nextStart, codeIndex: &nextCodeIndex)
+                        let nextHeaderHeight = nextHeader.map { $0.upperBound - $0.lowerBound } ?? 0
+                        let nextLimit = nextStart + max(0, contentHeight - nextHeaderHeight)
+                        if canPlaceProse(indivisible[boundary...], paragraph: next.paragraph, through: nextLimit) {
+                            bandIndex = boundary
+                            cut = nextStart
+                        }
                     }
                 }
             }
@@ -124,5 +140,18 @@ enum DocumentPaginator {
             start = cut
         }
         return pages
+    }
+
+    private static func canPlaceProse(
+        _ bands: ArraySlice<IndivisibleBand>, paragraph: Int, through limit: CGFloat
+    ) -> Bool {
+        guard let first = bands.first?.firstProseLine, first.paragraph == paragraph else { return false }
+        for band in bands {
+            guard band.range.upperBound <= limit else { return false }
+            guard let last = band.lastProseLine else { continue }
+            if last.paragraph != paragraph || last.index == last.count - 1 { return true }
+            if last.index - first.index + 1 >= 2 && last.count - last.index - 1 >= 2 { return true }
+        }
+        return false
     }
 }

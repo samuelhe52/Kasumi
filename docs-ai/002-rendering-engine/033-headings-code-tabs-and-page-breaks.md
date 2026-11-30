@@ -33,7 +33,12 @@ page.
   paragraphs (no list, quote or footnote prefix) must keep at least two lines
   on each side of a break. When no legal split fits, the paragraph moves to the
   next page whole. A paragraph that already starts the page and has no legal
-  split keeps the plain cut so pagination always advances. Heading
+  split keeps the plain cut so pagination always advances. The paragraph moves
+  only when the fresh page can hold the moved lines legally: either the rest of
+  the paragraph fits, or a split with two lines on each side does, after
+  reserving any repeated code caption. Otherwise the original cut stays. A
+  short paragraph whose last line is nearly a page tall would otherwise move,
+  still break off that line, and add a page. Heading
   keep-with-next, code continuation headers and non-prose bands are unchanged.
 
 Rejected: keeping justified headings with a heading-specific stretch limit.
@@ -45,7 +50,8 @@ font.
 ## Refs
 
 - Commits: `0fa5e36` (heading alignment), `333038a` (code tabs), and the
-  pagination commit that adds this note.
+  pagination commit that adds this note. A follow-up `fix:` commit adds the
+  fresh-page check after review.
 - `Sources/KasumiMarkdown/RenderStyle.swift` (`TypographyAlignment`,
   `RenderStyle.headingAlignment`), `Sources/KasumiMarkdown/Typography.swift`,
   `Sources/KasumiMarkdown/ProfileField.swift`,
@@ -64,6 +70,9 @@ font.
 - `make test` on macOS on 2026-11-30: 319 tests in 29 suites passed, including
   the frozen paragraph geometry and pagination reference cases. No
   `fixtures/reference/` expectation changed.
+- After the fresh-page check, `make test` on macOS on 2026-11-30: 319 tests
+  in 29 suites passed. The new tall-last-line case keeps the original two
+  pages.
 - `make render` checks on macOS, run by the implementing agent: the 362 pt
   title keeps its last word on line two, a leading tab and four spaces start
   at the same pixel, and a former one-line PDF spill now carries two lines to
