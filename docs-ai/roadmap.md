@@ -41,7 +41,8 @@ or is reordered; record the work itself in a numbered entry.
    [validation limits](011-mac-app/001-action.md#open-questions).
 
    [Mac Export and Copy Document As](008-reader-export/003-mac-export-and-copy.md) are
-   menu-only. Mac and iOS share PDF, long PNG, and long JPG options.
+   in the menu bar and the [command panel](011-mac-app/012-command-panel.md).
+   Mac and iOS share PDF, long PNG, and long JPG options.
 
 ## Non-blocking Reader 1 follow-ups
 

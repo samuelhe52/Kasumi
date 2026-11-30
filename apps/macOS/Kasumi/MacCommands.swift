@@ -215,7 +215,13 @@ enum MacMenu {
         reader("Code", .code, in: format)
         reader("Quote", .quote, in: format)
 
-        let view = menu("View")
+        let view = MacViewMenu(title: "View")
+        main.addItem(withTitle: view.title, action: nil, keyEquivalent: "").submenu = view
+        view.delegate = view
+        item(
+            "Command Panel…", #selector(MacDocumentWindowController.showCommandPanel(_:)), "p",
+            modifiers: [.command, .shift], in: view)
+        view.addItem(.separator())
         reader("Navigator", .navigator, "s", modifiers: [.command, .control], in: view)
         reader("Outline", .outline, "0", modifiers: [.command, .option], in: view)
         reader("Show Source", .source, "/", in: view)
@@ -249,5 +255,21 @@ enum MacMenu {
         NSApp.windowsMenu = window
         NSApp.helpMenu = menu("Help")
         return main
+    }
+}
+
+private final class MacViewMenu: NSMenu, NSMenuDelegate {
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        let action = #selector(MacDocumentWindowController.showCommandPanel(_:))
+        guard let index = items.firstIndex(where: { $0.action == action }), index > 0,
+            let separator = item(at: index + 1), separator.isSeparatorItem
+        else { return }
+
+        // AppKit inserts its tab commands at the start of the View menu.
+        let command = items[index]
+        removeItem(command)
+        removeItem(separator)
+        insertItem(command, at: 0)
+        insertItem(separator, at: 1)
     }
 }

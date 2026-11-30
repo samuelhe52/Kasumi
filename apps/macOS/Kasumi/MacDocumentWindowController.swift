@@ -162,6 +162,13 @@ final class MacDocumentWindowController: NSWindowController, NSMenuItemValidatio
         return (document as? MacDocument)?.session
     }
 
+    @objc func showCommandPanel(_ sender: Any?) {
+        guard commandSession != nil, let window else { return }
+        let entries = MacCommandIndex.collect(NSApp.mainMenu)
+        let panel = MacCommandPanel(entries: entries)
+        panel.present(over: window)
+    }
+
     @objc func performReaderCommand(_ item: NSMenuItem) {
         guard let session = commandSession, let command = item.representedObject as? MacReaderCommand,
             command.isEnabled(for: session)
@@ -172,6 +179,9 @@ final class MacDocumentWindowController: NSWindowController, NSMenuItemValidatio
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
         if item.action == #selector(newWindowForTab(_:)) {
             return commandSession != nil && (document as? MacDocument)?.isInViewingMode == false
+        }
+        if item.action == #selector(showCommandPanel(_:)) {
+            return commandSession != nil
         }
         guard let command = item.representedObject as? MacReaderCommand, let session = commandSession else {
             return false

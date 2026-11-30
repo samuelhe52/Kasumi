@@ -181,3 +181,4 @@ Markdown files open as documents.
 - Updated 2026-11-25: Prepare a new Reader window before showing it — see [010-first-reader-frame.md](010-first-reader-frame.md).
 - Updated 2026-11-25: Let the Stage Manager window settle before switching native tabs — see [011-stage-manager-tab-presentation.md](011-stage-manager-tab-presentation.md).
 - Updated 2026-11-27: add Copy Document As and a native Export sheet in the menu bar — see [Mac export and copy](../008-reader-export/003-mac-export-and-copy.md).
+- Updated 2026-11-30: ⇧⌘P command panel built from the menu bar — see [012-command-panel.md](012-command-panel.md).
