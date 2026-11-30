@@ -289,6 +289,45 @@ public final class RenderedDocument: @unchecked Sendable {
         }
     }
 
+    #if os(macOS)
+    /// Draw Find contents in the canvas's coordinate space, with the caller's
+    /// clip isolating the match. AppKit paints the indicator behind the text.
+    package func drawReaderFindContent(
+        _ range: TextRange, in context: CGContext, tableOffsets: [Int: CGFloat], textColor: CGColor?
+    ) {
+        guard let semantic = checked(range), semantic.length > 0,
+            let rendered = layout.textMap.renderedRange(for: semantic)
+        else { return }
+        layoutLock.withLock {
+            let clip = context.boundingBoxOfClipPath
+            var paintedUnderlinesForParagraph: Int?
+            for line in lines(overlapping: rendered) {
+                let item = layout.paragraphs[line.paragraph]
+                let offset = item.tableIndex.flatMap { tableOffsets[$0] } ?? 0
+                let visible = line.rect.offsetBy(dx: -offset, dy: 0)
+                guard visible.intersects(clip) else { continue }
+                context.saveGState()
+                context.translateBy(x: line.origin.x - offset, y: line.origin.y)
+                context.scaleBy(x: 1, y: -1)
+                context.textPosition = .zero
+                DocumentTypesetter.drawLineContent(
+                    line.shaped, attributed: item.paragraph.attributed, in: context, textColor: textColor)
+                context.restoreGState()
+                if paintedUnderlinesForParagraph != line.paragraph {
+                    paintedUnderlinesForParagraph = line.paragraph
+                    for underline in item.paragraph.underlines {
+                        let rect = underline.rect.offsetBy(dx: item.origin.x - offset, dy: item.origin.y)
+                        guard rect.intersects(clip) else { continue }
+                        let original = underline.color.cgColor
+                        context.setFillColor(textColor?.copy(alpha: original.alpha) ?? original)
+                        context.fill(rect)
+                    }
+                }
+            }
+        }
+    }
+    #endif
+
     public var documentRange: TextRange {
         TextRange(position(0), position(semanticLength))
     }
@@ -392,17 +431,8 @@ public final class RenderedDocument: @unchecked Sendable {
             let rendered = layout.textMap.renderedRange(for: semantic)
         else { return [] }
         return layoutLock.withLock {
-            // Logical source ranges stay ordered even for RTL or table cells.
-            // Seek past preceding text rather than scanning it for every Find
-            // result. Keep all Core Text access under this snapshot's lock.
-            var lower = 0
-            var upper = lines.count
-            while lower < upper {
-                let middle = lower + (upper - lower) / 2
-                if NSMaxRange(lines[middle].range) <= rendered.location { lower = middle + 1 } else { upper = middle }
-            }
             var measured: [CGRect] = []
-            for line in lines[lower...].prefix(while: { $0.range.location < NSMaxRange(rendered) }) {
+            for line in lines(overlapping: rendered) {
                 let overlap = NSIntersectionRange(rendered, line.range)
                 guard overlap.length > 0 else { continue }
                 if let diagram = layout.diagrams[line.paragraph] {
@@ -423,8 +453,8 @@ public final class RenderedDocument: @unchecked Sendable {
                         x: line.origin.x + min(start, end), y: line.rect.minY,
                         width: abs(end - start), height: line.rect.height))
             }
-            lower = 0
-            upper = layout.paragraphs.count
+            var lower = 0
+            var upper = layout.paragraphs.count
             while lower < upper {
                 let middle = lower + (upper - lower) / 2
                 let item = layout.paragraphs[middle]
@@ -447,6 +477,17 @@ public final class RenderedDocument: @unchecked Sendable {
                 }
             return estimated.isEmpty ? measured : (measured + estimated).sorted { $0.minY < $1.minY }
         }
+    }
+
+    private func lines(overlapping range: NSRange) -> some Sequence<Line> {
+        // Logical source ranges stay ordered across RTL text and table cells.
+        var lower = 0
+        var upper = lines.count
+        while lower < upper {
+            let middle = lower + (upper - lower) / 2
+            if NSMaxRange(lines[middle].range) <= range.location { lower = middle + 1 } else { upper = middle }
+        }
+        return lines[lower...].prefix(while: { $0.range.location < NSMaxRange(range) })
     }
 
     /// Formula, image and diagram objects contribute source TeX, alt text and

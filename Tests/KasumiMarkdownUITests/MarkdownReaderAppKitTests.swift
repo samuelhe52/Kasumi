@@ -194,6 +194,82 @@ import Testing
         return pixels
     }
 
+    @Test func nativeFindPaintsOnlyTheMatchOnThePageAndInAScrolledTable() async throws {
+        let (reader, window) = try await reader(
+            markdown: """
+                ## Before MMMM after
+
+                | First column with a long heading | Second column with a long heading | HHHH at the end |
+                | --- | --- | --- |
+                | First | Second | Third |
+                """, size: CGSize(width: 330, height: 300))
+        defer { window.contentView = nil }
+        let tableView = try #require(reader.canvas.subviews.compactMap { $0 as? ReaderTableScrollView }.first)
+        let table = try #require(tableView.tableCanvas.table)
+        tableView.applyOffset(table.contentWidth - table.frame.width)
+        try #require((reader.tableOffsets[table.id] ?? 0) > 0)
+
+        let client: any NSTextFinderClient = reader.find
+        for match in ["MMMM", "HHHH"] {
+            let range = reader.canvas.semanticString.range(of: match)
+            let rect = try #require(reader.canvas.rects(for: range).first)
+            let area = rect.integral.insetBy(dx: -14, dy: -4)
+            let pixels = try pixelsInReaderRect(area) { context in
+                let previous = NSGraphicsContext.current
+                NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: true)
+                defer { NSGraphicsContext.current = previous }
+                client.drawCharacters?(in: range, forContentView: reader.canvas)
+            }
+            let width = Int(area.width)
+            let ink = stride(from: 3, to: pixels.count, by: 4).filter { pixels[$0] > 0 }
+            #expect(ink.count > 40)
+            #expect(ink.count < Int(rect.width * rect.height))
+            #expect(ink.allSatisfy { index in
+                let pixel = index / 4
+                let x = area.minX + CGFloat(pixel % width)
+                return x >= floor(rect.minX) && x < ceil(rect.maxX)
+            })
+        }
+    }
+
+    @Test func findIndicatorChangesForegroundWithoutFlatteningColorGlyphs() throws {
+        let white = try #require(DocumentColor(hex: "#FFFFFF"))
+        let theme = DocumentTheme(
+            id: "find-test", name: "Find Test", appearance: .dark,
+            document: ["heading": white, "text": white, "code_text": white])
+        let rendered = RenderedDocument(
+            MarkdownDocument(markdown: """
+                ## ~~MMMM 🚀~~
+
+                ```text
+                HHHH 😀
+                ```
+
+                ```mermaid
+                flowchart TD
+                    A["TTTT 🚀"]
+                ```
+                """),
+            width: 360, style: RenderStyle(theme: theme, fontSize: 28))
+
+        for query in ["MMMM 🚀", "HHHH 😀", "TTTT 🚀"] {
+            let match = try #require(rendered.ranges(matching: query).first)
+            let rect = try #require(rendered.selectionRects(for: match).first)
+            let pixels = try pixelsInReaderRect(rect.integral) { context in
+                context.clip(to: rect)
+                rendered.drawReaderFindContent(
+                    match, in: context, tableOffsets: [:], textColor: NSColor.black.cgColor)
+            }
+            let opaque = stride(from: 0, to: pixels.count, by: 4).filter { pixels[$0 + 3] > 245 }
+            #expect(opaque.count < Int(rect.width * rect.height))
+            #expect(opaque.filter { max(pixels[$0], pixels[$0 + 1], pixels[$0 + 2]) < 15 }.count > 40)
+            #expect(opaque.filter {
+                let channels = [Int(pixels[$0]), Int(pixels[$0 + 1]), Int(pixels[$0 + 2])]
+                return channels.max()! - channels.min()! > 40
+            }.count > 30)
+        }
+    }
+
     @Test(arguments: [false, true]) func queuedFindSurvivesSuspensionUnlessDismissed(dismiss: Bool) async throws {
         _ = NSApplication.shared
         let frame = CGRect(x: 0, y: 0, width: 360, height: 300)

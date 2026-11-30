@@ -60,7 +60,13 @@ enum ParagraphGlyphDrawing {
             carets: FragmentCaretGeometry(line: text, inset: inset, boundaries: boundaries))
     }
 
-    static func draw(_ line: ShapedLine, attributed: NSAttributedString, in context: CGContext) {
+    static func draw(
+        _ line: ShapedLine, attributed: NSAttributedString, in context: CGContext, foregroundColor: CGColor? = nil
+    ) {
+        if line.fragments.isEmpty, foregroundColor == nil {
+            CTLineDraw(line.line, context)
+            return
+        }
         var batchFont: CTFont?
         var batchColor: CGColor?
         var glyphs: [CGGlyph] = []
@@ -69,7 +75,8 @@ enum ParagraphGlyphDrawing {
         func flush() {
             guard let font = batchFont, let color = batchColor, !glyphs.isEmpty else { return }
             context.saveGState()
-            context.setFillColor(color)
+            // A foreground fill leaves Core Text's embedded color glyphs intact.
+            context.setFillColor(foregroundColor ?? color)
             // CTFontDrawGlyphs adds the current text position to these explicit
             // positions. A delegated run may have changed that text position.
             let previousPosition = context.textPosition
@@ -97,7 +104,7 @@ enum ParagraphGlyphDrawing {
             }
             // Underlines are painted by CTLineDraw, not CTRunDraw. Delegate the
             // original whole line when it has no manually painted attachments.
-            if requiresLinePaint && !containsDelegate {
+            if foregroundColor == nil && requiresLinePaint && !containsDelegate {
                 flush()
                 context.saveGState()
                 context.textPosition = CGPoint(x: x, y: 0)
@@ -128,7 +135,7 @@ enum ParagraphGlyphDrawing {
                     ?? CGColor(gray: 0, alpha: 1)
                 let requiresDelegation =
                     !CTRunGetTextMatrix(run).isIdentity
-                    || hasUnsupportedPaint(source, values: values)
+                    || (foregroundColor == nil && hasUnsupportedPaint(source, values: values))
                 guard let fontValue, CFGetTypeID(fontValue as CFTypeRef) == CTFontGetTypeID(), !requiresDelegation
                 else {
                     flush()
@@ -158,9 +165,26 @@ enum ParagraphGlyphDrawing {
                 for index in runPositions.indices { runPositions[index].x += x }
                 glyphs.append(contentsOf: runGlyphs)
                 positions.append(contentsOf: runPositions)
+                if let foregroundColor,
+                    let strike = (source[.strikethroughStyle] ?? values[NSAttributedString.Key.strikethroughStyle.rawValue])
+                        as? NSNumber, strike.intValue != 0
+                {
+                    // CTLineDraw normally paints the strike. Match its geometry,
+                    // centred at half the x-height with the underline thickness.
+                    flush()
+                    let width = CTRunGetTypographicBounds(run, CFRange(location: 0, length: 0), nil, nil, nil)
+                    let thickness = max(0.5, CTFontGetUnderlineThickness(font))
+                    let origin = runPositions[0]
+                    context.setFillColor(foregroundColor)
+                    context.fill(
+                        CGRect(
+                            x: origin.x, y: origin.y + CTFontGetXHeight(font) / 2 - thickness / 2,
+                            width: width, height: thickness))
+                }
             }
         }
 
+        if line.fragments.isEmpty { append(line.line, at: 0, usesSourceAttributes: true) }
         for fragment in line.fragments {
             // A warm value hit needs neither the snapshot's CTLine nor its
             // caret map. A miss still materializes the owning line as before.

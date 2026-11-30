@@ -757,39 +757,7 @@ enum DocumentTypesetter {
                         ))
                     context.fillPath()
                 }
-                if line.fragments.isEmpty {
-                    CTLineDraw(line.line, context)
-                } else {
-                    ParagraphGlyphDrawing.draw(line, attributed: attributes, in: context)
-                }
-                attributes.enumerateAttribute(.kasumiImage, in: line.range) { value, range, _ in
-                    guard let image = value as? ImageAttachment else { return }
-                    let x = line.offset(forStringIndex: range.location)
-                    context.saveGState()
-                    context.translateBy(x: x, y: 0)
-                    image.draw(in: context)
-                    context.restoreGState()
-                }
-                attributes.enumerateAttribute(.kasumiMath, in: line.range) { value, range, _ in
-                    guard let math = value as? MathAttachment else { return }
-                    let x = line.offset(forStringIndex: range.location)
-                    context.saveGState()
-                    context.translateBy(x: x, y: 0)
-                    // Formula glyphs inherit the current document foreground.
-                    let color =
-                        attributes.attribute(.kasumiMathColor, at: range.location, effectiveRange: nil)
-                        as? PlatformColor ?? .black
-                    math.result.box.draw(in: context, color: color.cgColor)
-                    context.restoreGState()
-                }
-                attributes.enumerateAttribute(.kasumiDiagram, in: line.range) { value, range, _ in
-                    guard let diagram = value as? MermaidAttachment else { return }
-                    let x = line.offset(forStringIndex: range.location)
-                    context.saveGState()
-                    context.translateBy(x: x, y: 0)
-                    diagram.draw(in: context)
-                    context.restoreGState()
-                }
+                drawLineContent(line, attributed: attributes, in: context)
                 context.restoreGState()
             }
             for underline in item.paragraph.underlines {
@@ -798,6 +766,42 @@ enum DocumentTypesetter {
                 context.setFillColor(underline.color.cgColor)
                 context.fill(rect)
             }
+        }
+    }
+
+    /// Paint shaped glyphs and their attachments in the line's baseline coordinates.
+    static func drawLineContent(
+        _ line: ShapedLine, attributed attributes: NSAttributedString, in context: CGContext,
+        textColor: CGColor? = nil
+    ) {
+        ParagraphGlyphDrawing.draw(line, attributed: attributes, in: context, foregroundColor: textColor)
+        attributes.enumerateAttribute(.kasumiImage, in: line.range) { value, range, _ in
+            guard let image = value as? ImageAttachment else { return }
+            let x = line.offset(forStringIndex: range.location)
+            context.saveGState()
+            context.translateBy(x: x, y: 0)
+            image.draw(in: context)
+            context.restoreGState()
+        }
+        attributes.enumerateAttribute(.kasumiMath, in: line.range) { value, range, _ in
+            guard let math = value as? MathAttachment else { return }
+            let x = line.offset(forStringIndex: range.location)
+            context.saveGState()
+            context.translateBy(x: x, y: 0)
+            // Formula glyphs inherit the current document foreground.
+            let color =
+                attributes.attribute(.kasumiMathColor, at: range.location, effectiveRange: nil)
+                as? PlatformColor ?? .black
+            math.result.box.draw(in: context, color: textColor ?? color.cgColor)
+            context.restoreGState()
+        }
+        attributes.enumerateAttribute(.kasumiDiagram, in: line.range) { value, range, _ in
+            guard let diagram = value as? MermaidAttachment else { return }
+            let x = line.offset(forStringIndex: range.location)
+            context.saveGState()
+            context.translateBy(x: x, y: 0)
+            diagram.draw(in: context, labelColor: textColor)
+            context.restoreGState()
         }
     }
 }

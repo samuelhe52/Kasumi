@@ -38,9 +38,11 @@ struct MermaidScene {
     var theme: DocumentTheme? = nil
     var links: [MermaidNodeLink] = []
 
-    func draw(in context: CGContext, size: CGFloat, fontFamily: String, dark: Bool) {
+    func draw(in context: CGContext, size: CGFloat, fontFamily: String, dark: Bool, labelColor: CGColor? = nil) {
         let textMetrics = textStyle ?? .uniform(size: size, fontFamily: fontFamily)
         func paint(_ path: CGPath, fill: CGColor?, stroke: CGColor?, width: CGFloat, dash: [CGFloat] = []) {
+            // Find draws labels over an AppKit-owned background.
+            guard labelColor == nil else { return }
             context.saveGState()
             context.addPath(path)
             if let fill { context.setFillColor(fill) }
@@ -70,11 +72,12 @@ struct MermaidScene {
                 paint(CGPath(ellipseIn: rect, transform: nil), fill: fill, stroke: stroke, width: width)
             case .text(let text, let rect, let role):
                 textMetrics.draw(
-                    text, in: rect, role: role, color: MermaidPalette(dark: dark, theme: theme).text,
+                    text, in: rect, role: role, color: labelColor ?? MermaidPalette(dark: dark, theme: theme).text,
                     linked: linkedLabels.contains(index), context: context)
             case .coloredText(let text, let rect, let role, let color):
                 textMetrics.draw(
-                    text, in: rect, role: role, color: color, linked: linkedLabels.contains(index), context: context)
+                    text, in: rect, role: role, color: labelColor ?? color, linked: linkedLabels.contains(index),
+                    context: context)
             }
         }
     }

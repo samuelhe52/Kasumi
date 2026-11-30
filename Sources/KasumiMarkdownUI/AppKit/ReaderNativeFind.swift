@@ -78,6 +78,22 @@ import os
         owner?.canvas.rects(for: range).map { NSValue(rect: $0) }
     }
 
+    func drawCharacters(in range: NSRange, forContentView view: NSView) {
+        guard let owner, view === owner.canvas, let rendered = owner.rendered,
+            let match = rendered.readerTextRange(for: range),
+            let context = NSGraphicsContext.current?.cgContext
+        else { return }
+        let rects = owner.canvas.rects(for: range)
+        guard !rects.isEmpty else { return }
+        context.saveGState()
+        defer { context.restoreGState() }
+        context.clip(to: rects)
+        // The canvas paints opaque paper or a cached viewport and delegates
+        // scrolling tables to subviews. Draw the match directly over AppKit's bezel.
+        let textColor = view.isDrawingFindIndicator ? NSColor.black.cgColor : nil
+        rendered.drawReaderFindContent(match, in: context, tableOffsets: owner.tableOffsets, textColor: textColor)
+    }
+
     func scrollRangeToVisible(_ range: NSRange) { owner?.revealNativeFindMatch(range) }
 
     // Pass the find bar through to the NSScrollView, which lays it out. Keeping the

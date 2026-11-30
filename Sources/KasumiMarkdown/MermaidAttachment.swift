@@ -66,12 +66,12 @@ final class MermaidAttachment: NSObject {
             ])
     }
     /// Called in the upward-positive baseline coordinates used by CTLine.
-    func draw(in context: CGContext) {
+    func draw(in context: CGContext, labelColor: CGColor? = nil) {
         context.saveGState()
         context.translateBy(x: 0, y: size.height)
         context.scaleBy(x: scale, y: -scale)
         context.translateBy(x: 1 - scene.bounds.minX, y: 1 - scene.bounds.minY)
-        scene.draw(in: context, size: fontSize, fontFamily: fontFamily, dark: dark)
+        scene.draw(in: context, size: fontSize, fontFamily: fontFamily, dark: dark, labelColor: labelColor)
         context.restoreGState()
     }
 }
