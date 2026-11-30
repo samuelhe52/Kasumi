@@ -439,28 +439,11 @@ enum ParagraphTypesetter {
                 CTTypesetterCreateLine(typesetter, CFRange(location: range.location, length: range.length)), nil, nil,
                 nil)
         }
+        let verbatimLines =
+            verbatim ? VerbatimTypesetter.lines(typesetter, string: attributed.string as NSString, width: width) : []
         let ranges: [NSRange]
         if verbatim {
-            let ns = attributed.string as NSString
-            var rows: [NSRange] = []
-            var start = 0
-            while start < ns.length {
-                let line = ns.lineRange(for: NSRange(location: start, length: 0))
-                var end = NSMaxRange(line)
-                while end > start && (ns.character(at: end - 1) == 10 || ns.character(at: end - 1) == 13) { end -= 1 }
-                var cursor = start
-                if cursor == end { rows.append(NSRange(location: start, length: 0)) }
-                while cursor < end {
-                    let suggested = CTTypesetterSuggestLineBreak(typesetter, cursor, Double(width))
-                    let count = min(
-                        end - cursor, suggested > 0 ? suggested : ns.rangeOfComposedCharacterSequence(at: cursor).length
-                    )
-                    rows.append(NSRange(location: cursor, length: count))
-                    cursor += count
-                }
-                start = NSMaxRange(line)
-            }
-            ranges = rows
+            ranges = verbatimLines.map(\.range)
         } else {
             ranges = ParagraphBreaker.ranges(
                 in: attributed.string, width: Double(width), fontSize: Double(fontSize), alignment: legacyAlignment,
@@ -470,7 +453,8 @@ enum ParagraphTypesetter {
         var y: CGFloat = 0
         for (index, range) in ranges.enumerated() {
             var line =
-                range.length == 0
+                verbatim ? verbatimLines[index].line
+                : range.length == 0
                 ? CTLineCreateWithAttributedString(NSAttributedString(string: ""))
                 : CTTypesetterCreateLine(typesetter, CFRange(location: range.location, length: range.length))
             let leadingInset = index == 0 ? indent : 0

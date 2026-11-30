@@ -370,7 +370,8 @@ final class ParagraphPreparation {
         self.glyphPaintStorage = glyphPaintStorage
         self.fontSize = fontSize
         self.verbatim = verbatim
-        attributed = TextUnderline.normalized(source)
+        let normalized = TextUnderline.normalized(source)
+        attributed = verbatim ? VerbatimTypesetter.settingTabStops(normalized, fontSize: fontSize) : normalized
         hasDecorationCandidates = TextUnderline.hasCandidates(in: attributed)
         semanticContent = ParagraphSemanticContent(attributed)
         hasRTL = attributed.string.unicodeScalars.contains {

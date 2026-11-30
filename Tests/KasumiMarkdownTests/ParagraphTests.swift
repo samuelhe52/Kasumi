@@ -54,6 +54,27 @@ import Testing
     #expect(ns.substring(with: layout.lines[1].range).hasPrefix("    let"))
 }
 
+@Test func verbatimTabsAdvanceToFourSpaceColumns() throws {
+    let document = DocumentParser.parse("```swift\n\tb\n    b\naa\tb\naaaa\tb\n```")
+    let layout = DocumentTypesetter.layout(document, width: 500, style: Typography(), insets: .zero)
+    let code = try #require(layout.paragraphs.first?.paragraph)
+    try #require(code.lines.count == 4)
+    func lastCharacterX(_ line: ShapedLine) -> CGFloat {
+        line.offset(forStringIndex: NSMaxRange(line.range) - 1)
+    }
+    let stop = lastCharacterX(code.lines[1])
+    #expect(stop > 0)
+    #expect(abs(lastCharacterX(code.lines[0]) - stop) < 0.01)
+    #expect(abs(lastCharacterX(code.lines[2]) - stop) < 0.01)
+    #expect(abs(lastCharacterX(code.lines[3]) - 2 * stop) < 0.01)
+    #expect(code.attributed.string == "\tb\n    b\naa\tb\naaaa\tb")
+
+    let text = Typography().attributed([InlineRun("aaaaaa\tb")], size: 14, code: true)
+    let wrapped = ParagraphTypesetter.layout(text, width: stop * 1.26, fontSize: 14, alignment: .leading, verbatim: true)
+    try #require(wrapped.lines.count == 2)
+    #expect(abs(lastCharacterX(wrapped.lines[1]) - 0.75 * stop) < 0.01)
+}
+
 @Test func indentOnlyNarrowsFirstLine() {
     let source = "aaa bb cc ddd"
     let ns = source as NSString
