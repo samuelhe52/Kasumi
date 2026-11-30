@@ -447,7 +447,10 @@ import os
         _ next: RenderedDocument, preview: ReaderViewportBitmap?, top: CGFloat, height: CGFloat
     ) -> FindResult {
         adjusting = true
-        find.finder.cancelFindIndicator()
+        // A Find reveal can refine the viewport asynchronously. Keep AppKit's
+        // pending indicator alive until the same layout's match is on screen.
+        let refinesViewport = installedGeneration == generation && rendered?.size.width == next.size.width
+        if !refinesViewport { find.finder.cancelFindIndicator() }
         rendered = next
         // A legacy scroller's gutter is outside the canvas.
         let paper = NSColor(cgColor: next.backgroundColor) ?? .textBackgroundColor
@@ -485,6 +488,7 @@ import os
         let previousFind = customFind.result
         customFind.install(next)
         highlightIndex = ReaderHighlightIndex(customFind.ranges, in: next)
+        if refinesViewport { find.finder.findIndicatorNeedsUpdate = true }
         canvas.needsDisplay = true
         installations += 1
         adjusting = false
@@ -903,7 +907,14 @@ import os
             : trailing > current + table.frame.width ? trailing - table.frame.width + 10
             : current
         setTableOffset(target, for: table)
-        tableViews[table.id]?.applyOffset(tableOffsets[table.id] ?? 0)
+        guard let view = tableViews[table.id] else { return }
+        // Store the offset the clip view will settle on. Its bounds notification
+        // then reports no new offset and keeps the Find indicator.
+        let clip = view.contentView
+        let requested = CGRect(
+            origin: CGPoint(x: tableOffsets[table.id] ?? 0, y: clip.bounds.minY), size: clip.bounds.size)
+        setTableOffset(clip.constrainBoundsRect(requested).minX, for: table)
+        view.applyOffset(tableOffsets[table.id] ?? 0)
     }
 
     private func updateTables(refresh: Bool = false) {
@@ -921,6 +932,7 @@ import os
                 canvas.addSubview(view, positioned: .below, relativeTo: nil)
             }
             view.install(table, offset: tableOffsets[table.id] ?? 0)
+            setTableOffset(view.contentView.bounds.minX, for: table)
         }
         for id in tableViews.keys.filter({ !retained.contains($0) && $0 != canvas.draggedTableID }) {
             tableViews.removeValue(forKey: id)?.removeFromSuperview()
@@ -938,9 +950,12 @@ import os
     }
 
     func tableOffsetChanged(_ offset: CGFloat, table: RenderedTable) {
+        let previous = tableOffsets[table.id]
         setTableOffset(offset, for: table)
         guard !adjusting else { return }
-        find.finder.cancelFindIndicator()
+        // A table's clip view can post bounds notifications during a vertical
+        // Find reveal. Only a new horizontal offset invalidates the indicator.
+        if tableOffsets[table.id] != previous { find.finder.cancelFindIndicator() }
         updateImages()
         canvas.invalidateLinkCursors()
     }

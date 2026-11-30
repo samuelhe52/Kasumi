@@ -232,6 +232,30 @@ import Testing
         }
     }
 
+    @Test func findIndicatorSurvivesItsOwnTableRevealButNotATableScroll() async throws {
+        let (reader, window) = try await reader(
+            markdown: """
+                | First column with a long heading | Second column with a long heading | HHHH at the end |
+                | --- | --- | --- |
+                | First | Second | Third |
+                """, size: CGSize(width: 330, height: 300))
+        defer { window.contentView = nil }
+        let tableView = try #require(reader.canvas.subviews.compactMap { $0 as? ReaderTableScrollView }.first)
+        let table = try #require(tableView.tableCanvas.table)
+        object_setClass(reader.find.finder, CancelCountingFinder.self)
+        CancelCountingFinder.cancels = 0
+
+        reader.revealNativeFindMatch(reader.canvas.semanticString.range(of: "HHHH"))
+        let offset = try #require(reader.tableOffsets[table.id])
+        try #require(offset > 0)
+        // The reveal's own horizontal scroll and a bounds notification that
+        // doesn't move the table keep AppKit's indicator.
+        reader.tableOffsetChanged(offset, table: table)
+        #expect(CancelCountingFinder.cancels == 0)
+        tableView.applyOffset(0)
+        #expect(CancelCountingFinder.cancels == 1)
+    }
+
     @Test func findIndicatorChangesForegroundWithoutFlatteningColorGlyphs() throws {
         let white = try #require(DocumentColor(hex: "#FFFFFF"))
         let theme = DocumentTheme(
@@ -644,6 +668,14 @@ import Testing
             continuation?.resume()
             continuation = nil
         }
+    }
+}
+/// Counts indicator cancellations on the reader's own finder instance.
+private final class CancelCountingFinder: NSTextFinder {
+    nonisolated(unsafe) static var cancels = 0
+    override func cancelFindIndicator() {
+        Self.cancels += 1
+        super.cancelFindIndicator()
     }
 }
 #endif
