@@ -20,7 +20,7 @@ the key document window. The maintainer decided these choices from an HTML plan:
 | Host | A child `NSPanel` over the whole window, with its own key focus. A SwiftUI overlay in the reader pane was rejected because it would leave the sidebars uncovered. |
 | Contents | Commands only. Listing document headings after a `#` prefix was rejected because the Outline pane already does this. |
 | Disabled commands | Shown in the tertiary label colour, after all enabled ones. Return and clicks do nothing on them. Hiding them was the proposed default. The maintainer chose to show them. |
-| Recents | The last five commands that ran, stored as `menu path › title` strings under the `mac.command-panel.recents` user default. With an empty query, enabled recents come first in a Recent section. |
+| Recents | The last five commands that ran, stored as `menu path › title` strings under the `mac.command-panel.recents` user default. With an empty query, enabled recents come first in a Recent section. Replaced by a decayed usage store that also ranks search results; see [013](013-command-panel-ranking.md). |
 
 Rules the implementation depends on:
 
@@ -38,7 +38,8 @@ Rules the implementation depends on:
   window switch).
 - Search uses Kasumi's own subsequence scorer in `MacCommandSearch`. The query
   letters must appear in order. Word starts, adjacent letters and a prefix score
-  higher. Any title match ranks above a match in the menu path only.
+  higher. Any title match ranks above a match in the menu path only. Usage now
+  adds a capped boost within each tier; see [013](013-command-panel-ranking.md).
 - AppKit inserts its tab commands at the start of the View menu. A
   `menuNeedsUpdate(_:)` delegate moves Command Panel… back to the top.
 

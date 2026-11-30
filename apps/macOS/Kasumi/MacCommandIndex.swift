@@ -67,31 +67,81 @@ enum MacCommandIndex {
     }
 }
 
-enum MacCommandRecents {
-    private static let key = "mac.command-panel.recents"
+@MainActor
+enum MacCommandUsage {
+    struct Entry {
+        private static let halfLife: TimeInterval = 7 * 24 * 60 * 60
 
-    static var ids: [String] { UserDefaults.standard.stringArray(forKey: key) ?? [] }
+        let score: Double
+        let lastUsed: Date
 
-    static func record(_ entry: MacCommandEntry) {
-        let updated = [entry.id] + ids.filter { $0 != entry.id }
-        UserDefaults.standard.set(Array(updated.prefix(5)), forKey: key)
+        func frecency(at date: Date) -> Double {
+            let elapsed = max(0, date.timeIntervalSince(lastUsed))
+            return score * exp2(-elapsed / Self.halfLife)
+        }
+    }
+
+    private static let key = "mac.command-panel.usage"
+    private static let legacyKey = "mac.command-panel.recents"
+    private static let capacity = 200
+
+    static func snapshot() -> [String: Entry] {
+        (UserDefaults.standard.dictionary(forKey: key) ?? [:]).compactMapValues { value in
+            guard let fields = value as? [String: Any],
+                let score = fields["score"] as? Double, score.isFinite, score > 0,
+                let lastUsed = fields["lastUsed"] as? Date
+            else { return nil }
+            return Entry(score: score, lastUsed: lastUsed)
+        }
+    }
+
+    static func record(_ id: String) {
+        let now = Date()
+        var usage = snapshot()
+        let previousScore = usage[id]?.frecency(at: now) ?? 0
+        usage[id] = Entry(score: previousScore + 1, lastUsed: now)
+
+        if usage.count > capacity {
+            let ranked = usage.map { (id: $0.key, score: $0.value.frecency(at: now)) }.sorted { lhs, rhs in
+                if lhs.score != rhs.score { return lhs.score < rhs.score }
+                return lhs.id < rhs.id
+            }
+            for entry in ranked.prefix(usage.count - capacity) {
+                usage.removeValue(forKey: entry.id)
+            }
+        }
+
+        let defaults = UserDefaults.standard
+        defaults.set(usage.mapValues { ["score": $0.score, "lastUsed": $0.lastUsed] as [String: Any] }, forKey: key)
+        defaults.removeObject(forKey: legacyKey)
     }
 }
 
 enum MacCommandSearch {
+    private static let wordStartBonus = 8
+    private static let adjacencyBonus = 10
+    private static let exactMatchBonus = 12
+    private static let prefixBonus = 14
+
+    // A fresh use adds 5 points, enough to outweigh small gap penalties. Repeated use
+    // can compete with word starts, adjacency, and exactness, while the cap stays below a prefix.
+    private static let usageBonusScale = 5.0
+    private static let maximumUsageBonus = 12.0
+
     struct Match {
         let ranges: [Range<String.Index>]
         let matchesTitle: Bool
-        let score: Int
+        let score: Double
     }
 
-    static func match(_ query: [String], in label: String, titleStart: String.Index) -> Match? {
-        if let title = subsequence(query, in: label[titleStart...]) {
-            return Match(ranges: title.ranges, matchesTitle: true, score: title.score)
-        }
-        return subsequence(query, in: label[...]).map {
-            Match(ranges: $0.ranges, matchesTitle: false, score: $0.score)
-        }
+    static func match(
+        _ query: [String], in label: String, titleStart: String.Index, usage: MacCommandUsage.Entry?, at date: Date
+    ) -> Match? {
+        let title = subsequence(query, in: label[titleStart...])
+        guard let result = title ?? subsequence(query, in: label[...]) else { return nil }
+        let frecency = usage?.frecency(at: date) ?? 0
+        let usageBonus = min(maximumUsageBonus, usageBonusScale * log2(1 + frecency))
+        return Match(ranges: result.ranges, matchesTitle: title != nil, score: Double(result.score) + usageBonus)
     }
 
     private struct Alignment {
@@ -120,15 +170,15 @@ enum MacCommandSearch {
                     if earlier.score > (separated?.score ?? .min) { separated = earlier }
                 }
                 guard letters[offset] == letter else { continue }
-                let wordBonus = wordStarts[offset] ? 8 : 0
+                let wordBonus = wordStarts[offset] ? wordStartBonus : 0
                 if position == 0 {
-                    let prefixBonus = offset == 0 ? 14 : 0
-                    next[offset] = Alignment(offsets: [offset], score: prefixBonus + wordBonus - offset)
+                    let prefix = offset == 0 ? prefixBonus : 0
+                    next[offset] = Alignment(offsets: [offset], score: prefix + wordBonus - offset)
                     continue
                 }
                 guard offset > 0 else { continue }
                 var adjacent = previous[offset - 1]
-                adjacent?.score += 10
+                adjacent?.score += adjacencyBonus
                 var gap = separated
                 gap?.score -= offset - 1
                 var best = (adjacent?.score ?? .min) >= (gap?.score ?? .min) ? adjacent : gap
@@ -144,7 +194,7 @@ enum MacCommandSearch {
             let start = indices[offset]
             return start..<text.index(after: start)
         }
-        let exactBonus = query.count == letters.count ? 12 : 0
+        let exactBonus = query.count == letters.count ? exactMatchBonus : 0
         return (ranges, best.score + exactBonus)
     }
 }

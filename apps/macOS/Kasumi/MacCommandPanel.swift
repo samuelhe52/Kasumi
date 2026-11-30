@@ -20,7 +20,7 @@ final class MacCommandPanel: NSPanel, NSTextFieldDelegate {
 
         searchField.placeholderString = "Search Commands"
         searchField.setAccessibilityLabel("Search Commands")
-        searchField.font = .systemFont(ofSize: 17, weight: .light)
+        searchField.font = .systemFont(ofSize: 17)
         searchField.isBezeled = false
         searchField.drawsBackground = false
         searchField.focusRingType = .none
@@ -88,7 +88,7 @@ final class MacCommandPanel: NSPanel, NSTextFieldDelegate {
         let top = parent.convertToScreen(parent.contentLayoutRect).maxY - 72
         let width = min(560, parent.frame.width - 24)
         let availableHeight = top - parent.frame.minY - 12
-        let height = min(CommandPanelView.chromeHeight + model.listHeight, availableHeight)
+        let height = min(CommandPanelLayout.chromeHeight + model.listHeight, availableHeight)
         setFrame(NSRect(x: parent.frame.midX - width / 2, y: top - height, width: width, height: height), display: true)
         invalidateShadow()
     }
@@ -108,9 +108,22 @@ final class MacCommandPanel: NSPanel, NSTextFieldDelegate {
         dismiss(restoringFocus: true)
         let index = menu.index(of: item)
         guard parent.isKeyWindow, index >= 0 else { return }
-        MacCommandRecents.record(entry)
+        MacCommandUsage.record(entry.id)
         menu.performActionForItem(at: index)
     }
+}
+
+private enum CommandPanelLayout {
+    static let searchHeight: CGFloat = 50
+    static let footerHeight: CGFloat = 34
+    static let dividerHeight: CGFloat = 1
+    static let chromeHeight = searchHeight + footerHeight + 2 * dividerHeight
+    static let rowHeight: CGFloat = 32
+    static let sectionHeight: CGFloat = 26
+    static let listVerticalInset: CGFloat = 6
+    static let listHorizontalInset: CGFloat = 8
+    static let contentInset: CGFloat = 16
+    static let rowContentInset = contentInset - listHorizontalInset
 }
 
 private struct CommandPanelRow: Identifiable {
@@ -118,14 +131,16 @@ private struct CommandPanelRow: Identifiable {
     let entry: MacCommandEntry
     let label: String
     let titleStart: String.Index
+    let usage: MacCommandUsage.Entry?
     var match: MacCommandSearch.Match?
 
-    init(id: Int, entry: MacCommandEntry) {
+    init(id: Int, entry: MacCommandEntry, usage: [String: MacCommandUsage.Entry]) {
         self.id = id
         self.entry = entry
         let label = entry.id
         self.label = label
         titleStart = label.index(label.endIndex, offsetBy: -entry.title.count)
+        self.usage = usage[label]
     }
 }
 
@@ -135,8 +150,8 @@ private struct CommandPanelSection: Identifiable {
 
         var title: LocalizedStringKey {
             switch self {
-            case .recent: "RECENT"
-            case .commands: "COMMANDS"
+            case .recent: "Recent"
+            case .commands: "Commands"
             }
         }
     }
@@ -148,10 +163,6 @@ private struct CommandPanelSection: Identifiable {
 @MainActor
 @Observable
 private final class CommandPanelModel {
-    static let rowHeight: CGFloat = 34
-    static let sectionHeight: CGFloat = 22
-    static let listInset: CGFloat = 5
-
     private let commands: [CommandPanelRow]
     private let defaultSections: [CommandPanelSection]
     private(set) var sections: [CommandPanelSection]
@@ -168,20 +179,28 @@ private final class CommandPanelModel {
 
     var listHeight: CGFloat {
         guard !sections.isEmpty else { return 72 }
-        let contentHeight = sections.reduce(2 * Self.listInset) { height, section in
-            height + Self.sectionHeight + CGFloat(section.rows.count) * Self.rowHeight
-        }
-        let maximumHeight = 9 * Self.rowHeight + Self.sectionHeight + 2 * Self.listInset
-        return min(contentHeight, maximumHeight)
+        let rowCount = min(sections.reduce(0) { $0 + $1.rows.count }, 9)
+        return CGFloat(rowCount) * CommandPanelLayout.rowHeight
+            + CGFloat(sections.count) * CommandPanelLayout.sectionHeight
+            + 2 * CommandPanelLayout.listVerticalInset
     }
 
     init(entries: [MacCommandEntry]) {
-        let rows = entries.enumerated().map { CommandPanelRow(id: $0.offset, entry: $0.element) }
+        let usage = MacCommandUsage.snapshot()
+        let rows = entries.enumerated().map {
+            CommandPanelRow(id: $0.offset, entry: $0.element, usage: usage)
+        }
         let enabled = rows.filter(\.entry.isEnabled)
         let disabled = rows.filter { !$0.entry.isEnabled }
         commands = enabled + disabled
 
-        let recent = MacCommandRecents.ids.compactMap { id in enabled.first { $0.label == id } }
+        let enabledByID = Dictionary(enabled.map { ($0.label, $0) }, uniquingKeysWith: { first, _ in first })
+        let recent = usage.compactMap { id, entry in
+            enabledByID[id].map { (row: $0, lastUsed: entry.lastUsed) }
+        }.sorted { lhs, rhs in
+            if lhs.lastUsed != rhs.lastUsed { return lhs.lastUsed > rhs.lastUsed }
+            return lhs.row.id < rhs.row.id
+        }.prefix(5).map(\.row)
         let recentIDs = Set(recent.map(\.id))
         let remaining = commands.filter { !recentIDs.contains($0.id) }
         defaultSections = [
@@ -202,9 +221,11 @@ private final class CommandPanelModel {
         if letters.isEmpty {
             sections = defaultSections
         } else {
+            let now = Date()
             let matches = commands.compactMap { row -> CommandPanelRow? in
-                guard let match = MacCommandSearch.match(letters, in: row.label, titleStart: row.titleStart)
-                else { return nil }
+                guard let match = MacCommandSearch.match(
+                    letters, in: row.label, titleStart: row.titleStart, usage: row.usage, at: now
+                ) else { return nil }
                 var result = row
                 result.match = match
                 return result
@@ -230,7 +251,7 @@ private final class CommandPanelModel {
 }
 
 private struct CommandPanelView: View {
-    static let chromeHeight: CGFloat = 92
+    private enum ScrollTarget { case top }
 
     let model: CommandPanelModel
     let searchField: NSTextField
@@ -245,9 +266,9 @@ private struct CommandPanelView: View {
             divider
             footer
         }
-        .background(.regularMaterial, in: card)
+        .background(Color(nsColor: .windowBackgroundColor), in: card)
         .clipShape(card)
-        .overlay { card.strokeBorder(.primary.opacity(0.13)).allowsHitTesting(false) }
+        .overlay { card.strokeBorder(.separator).allowsHitTesting(false) }
     }
 
     private var search: some View {
@@ -259,12 +280,12 @@ private struct CommandPanelView: View {
             CommandPanelSearchField(field: searchField)
                 .frame(height: 24)
         }
-        .padding(.horizontal, 17)
-        .frame(height: 54)
+        .padding(.horizontal, CommandPanelLayout.contentInset)
+        .frame(height: CommandPanelLayout.searchHeight)
     }
 
     private var divider: some View {
-        Rectangle().fill(.separator).frame(height: 1)
+        Rectangle().fill(.separator).frame(height: CommandPanelLayout.dividerHeight)
     }
 
     @ViewBuilder
@@ -279,7 +300,6 @@ private struct CommandPanelView: View {
                     VStack(spacing: 0) {
                         ForEach(model.sections) { section in
                             sectionHeader(section.id)
-                                .id(section.id)
                             ForEach(section.rows) { row in
                                 CommandPanelRowView(row: row, isSelected: model.selectedRow?.id == row.id) {
                                     run(row)
@@ -288,15 +308,17 @@ private struct CommandPanelView: View {
                             }
                         }
                     }
-                    .padding(.horizontal, 7)
-                    .padding(.vertical, CommandPanelModel.listInset)
+                    .padding(.horizontal, CommandPanelLayout.listHorizontalInset)
+                    .padding(.vertical, CommandPanelLayout.listVerticalInset)
+                    .id(ScrollTarget.top)
                 }
+                .scrollIndicators(.never)
                 .scrollBounceBehavior(.basedOnSize)
                 .onChange(of: model.selectedRow?.id) {
                     if let id = model.selectedRow?.id { proxy.scrollTo(id) }
                 }
                 .onChange(of: model.query) {
-                    if let section = model.sections.first { proxy.scrollTo(section.id, anchor: .top) }
+                    proxy.scrollTo(ScrollTarget.top, anchor: .top)
                 }
             }
         }
@@ -304,12 +326,11 @@ private struct CommandPanelView: View {
 
     private func sectionHeader(_ section: CommandPanelSection.Kind) -> some View {
         Text(section.title)
-            .font(.system(size: 10, weight: .semibold))
-            .tracking(0.7)
+            .font(.system(size: 11, weight: .semibold))
             .foregroundStyle(.secondary)
-            .padding(.horizontal, 10)
+            .padding(.horizontal, CommandPanelLayout.rowContentInset)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .frame(height: CommandPanelModel.sectionHeight, alignment: .bottomLeading)
+            .frame(height: CommandPanelLayout.sectionHeight)
             .accessibilityAddTraits(.isHeader)
     }
 
@@ -322,8 +343,8 @@ private struct CommandPanelView: View {
         }
         .font(.system(size: 11))
         .foregroundStyle(.secondary)
-        .padding(.horizontal, 17)
-        .frame(height: 36)
+        .padding(.horizontal, CommandPanelLayout.contentInset)
+        .frame(height: CommandPanelLayout.footerHeight)
     }
 
     private func hint(_ key: String, _ label: LocalizedStringKey) -> some View {
@@ -360,8 +381,8 @@ private struct CommandPanelRowView: View {
                         .fixedSize()
                 }
             }
-            .padding(.horizontal, 10)
-            .frame(height: CommandPanelModel.rowHeight)
+            .padding(.horizontal, CommandPanelLayout.rowContentInset)
+            .frame(height: CommandPanelLayout.rowHeight)
             .background(background, in: shape)
             .contentShape(shape)
         }
@@ -373,25 +394,23 @@ private struct CommandPanelRowView: View {
     }
 
     private var secondaryColor: Color {
-        if !row.entry.isEnabled { return Color(nsColor: .tertiaryLabelColor) }
-        if isSelected { return .white }
-        return .secondary
+        row.entry.isEnabled ? .secondary : Color(nsColor: .tertiaryLabelColor)
     }
 
     private var background: Color {
-        if isSelected { return Color(nsColor: .selectedContentBackgroundColor) }
-        return isHovered && row.entry.isEnabled ? .primary.opacity(0.07) : .clear
+        if isSelected { return .primary.opacity(0.16) }
+        return isHovered && row.entry.isEnabled ? .primary.opacity(0.06) : .clear
     }
 
     private var capBackground: Color {
-        isSelected ? .white.opacity(0.22) : .primary.opacity(row.entry.isEnabled ? 0.07 : 0.04)
+        .primary.opacity(row.entry.isEnabled ? 0.07 : 0.04)
     }
 
     private var label: AttributedString {
         var label = AttributedString(row.label)
         label.foregroundColor = secondaryColor
         if row.entry.isEnabled, let start = AttributedString.Index(row.titleStart, within: label) {
-            label[start...].foregroundColor = isSelected ? .white : .primary
+            label[start...].foregroundColor = .primary
         }
         for range in row.match?.ranges ?? [] {
             guard let start = AttributedString.Index(range.lowerBound, within: label),
