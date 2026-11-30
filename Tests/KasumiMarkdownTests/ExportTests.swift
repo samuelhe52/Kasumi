@@ -61,6 +61,25 @@ fileprivate struct PaginationSnapshot: Decodable {
     #expect(giant.count == 1 && giant[0].scale == 0.5)
 }
 
+@Test func paginationKeepsAtLeastTwoProseLinesAcrossBreaks() throws {
+    func ranges(prefix: CGFloat, lineCount: Int, pageHeight: CGFloat) throws -> [Range<CGFloat>] {
+        var bands: [PaginationBand] = prefix > 0 ? [.init(range: 0..<prefix)] : []
+        for index in 0..<lineCount {
+            let top = prefix + CGFloat(index * 20)
+            bands.append(.init(range: top..<(top + 20), proseLine: .init(paragraph: 0, index: index, count: lineCount)))
+        }
+        return try DocumentPaginator.pages(
+            bands: bands, height: prefix + CGFloat(lineCount * 20), contentHeight: pageHeight
+        ).map(\.range)
+    }
+
+    #expect(try ranges(prefix: 60, lineCount: 4, pageHeight: 80) == [0..<60, 60..<140])
+    #expect(try ranges(prefix: 20, lineCount: 4, pageHeight: 80) == [0..<60, 60..<100])
+    #expect(try ranges(prefix: 20, lineCount: 3, pageHeight: 60) == [0..<20, 20..<80])
+    #expect(try ranges(prefix: 0, lineCount: 7, pageHeight: 60) == [0..<60, 60..<100, 100..<140])
+    #expect(try ranges(prefix: 0, lineCount: 3, pageHeight: 40) == [0..<40, 40..<60])
+}
+
 @Test func pdfPagesRetainEveryParagraphAndFooter() throws {
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)

@@ -12,6 +12,7 @@ struct PlacedText {
     let origin: CGPoint
     let textOffset: Int
     var tableIndex: Int? = nil
+    var isBodyParagraph = false
     var bounds: CGRect {
         CGRect(
             x: origin.x, y: origin.y,
@@ -213,7 +214,8 @@ enum DocumentTypesetter {
         }
         func place(
             _ attributed: NSAttributedString, x: CGFloat, y: CGFloat, width: CGFloat, size: CGFloat,
-            alignment: ParagraphAlignment, indent: CGFloat = 0, verbatim: Bool = false
+            alignment: ParagraphAlignment, indent: CGFloat = 0, verbatim: Bool = false,
+            isBodyParagraph: Bool = false
         ) -> CGFloat {
             let offset = storageLength
             storageLength += attributed.length + 1
@@ -242,7 +244,10 @@ enum DocumentTypesetter {
                 viewport?.exact[index] = paragraph
                 preparation?.measuredHeight(paragraph.height, at: index, width: max(1, width))
             }
-            paragraphs.append(PlacedText(paragraph: paragraph, origin: CGPoint(x: x, y: y), textOffset: offset))
+            paragraphs.append(
+                PlacedText(
+                    paragraph: paragraph, origin: CGPoint(x: x, y: y), textOffset: offset,
+                    isBodyParagraph: isBodyParagraph))
             for line in paragraph.lines {
                 attributed.enumerateAttribute(.kasumiImage, in: line.range) { value, range, _ in
                     guard let image = value as? ImageAttachment else { return }
@@ -525,7 +530,7 @@ enum DocumentTypesetter {
                     ? firstRunEm * style.firstLineIndent : 0
                 y += place(
                     attr, x: left + inset, y: y, width: contentWidth, size: style.size * (isCode ? 0.88 : 1),
-                    alignment: alignment, indent: indent, verbatim: isCode)
+                    alignment: alignment, indent: indent, verbatim: isCode, isBodyParagraph: bodyParagraph)
                 if block.kind == .quote, let placed = paragraphs.last, let first = placed.paragraph.lines.first,
                     let last = placed.paragraph.lines.last
                 {

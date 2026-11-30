@@ -53,7 +53,10 @@ that fixes it; add one when a limitation is found and not fixed.
   per raster and a 64 MiB decoded cache per reflow session. Remote preload still
   downloads the document's remote images to obtain dimensions. Those dimensions
   can trigger a layout refresh. See [viewport image decoding](031-viewport-image-decoding.md).
-- Export: pagination details and footnote edge cases.
+- Export: pagination details and footnote edge cases. Two-line widow and
+  orphan control covers top-level prose only; list items, quotes and
+  footnotes can still split one line from the rest. See
+  [page breaks](033-headings-code-tabs-and-page-breaks.md).
   PDFs preserve resolvable links and internal destinations.
   See [PDF links](026-pdf-links.md).
   Long PNG/JPG require a complete bitmap, bounded by a configurable 128 MiB raw
