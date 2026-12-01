@@ -24,6 +24,42 @@ import UIKit
         #expect(field.isFirstResponder)
     }
 
+    @Test func readerCrossfadesAppearanceButNotWidthChanges() async throws {
+        let host = UIViewController()
+        let window = makeWindow(hosting: host)
+        defer { window.isHidden = true }
+        let reader = MarkdownReaderView(frame: CGRect(x: 0, y: 0, width: 320, height: 350))
+        host.view.addSubview(reader)
+        reader.codeBlockControl = { _ in
+            let button = UIButton(type: .system)
+            button.accessibilityIdentifier = "test-reader-control"
+            return button
+        }
+        reader.setDocument(MarkdownDocument(markdown: "```swift\nlet sample = 42\n```"))
+        try #require(await eventually { control(in: reader) != nil })
+
+        var installedPage = try #require(control(in: reader)?.superview)
+        var hasOverlay: Bool?
+        defer { reader.onPositionChange = nil }
+        reader.onPositionChange = { _, _ in
+            guard let page = control(in: reader)?.superview, page !== installedPage,
+                let container = page.superview
+            else { return }
+            installedPage = page
+            hasOverlay = container.subviews.contains { $0 !== page }
+        }
+
+        reader.frame.size.width = 260
+        try #require(await eventually { hasOverlay != nil })
+        #expect(installedPage.bounds.width == 260)
+        #expect(hasOverlay == false)
+
+        hasOverlay = nil
+        reader.style.fontSize = 22
+        try #require(await eventually { hasOverlay != nil })
+        #expect(hasOverlay == !UIAccessibility.isReduceMotionEnabled)
+    }
+
     @available(iOS 16, *)
     @Test(arguments: [false, true]) func findDismissalRestoresOnlyUnclaimedFocus(hostClaimsFocus: Bool) async throws {
         let host = UIViewController()
