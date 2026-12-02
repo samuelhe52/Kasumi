@@ -94,7 +94,7 @@ Before an unauthorized gate, state the single next action and its remote effects
 
 The Mac app ships as an experimental GitHub prerelease, built and notarized locally; no Xcode Cloud or App Store Connect. It uses the project's `MARKETING_VERSION`, so ship the version iOS is on, or bump both. The approval gates above apply to each commit, push and the release.
 
-1. **Build:** `NOTARY_PROFILE=<profile> make mac-dmg` (ask the maintainer for the `notarytool` profile name). It archives arm64, signs with Developer ID, notarizes and staples the app and the DMG, and writes `build/release-mac/Kasumi-X.Y.Z.dmg` and its `.sha256`.
+1. **Build:** `NOTARY_PROFILE=<profile> make mac-dmg`, with `$NOTARY_PROFILE` as the `notarytool` keychain profile, or `notary-profile` when it is unset; check it with `xcrun notarytool history --keychain-profile <profile>`. It archives arm64, signs with Developer ID, notarizes and staples the app and the DMG, and writes `build/release-mac/Kasumi-X.Y.Z.dmg` and its `.sha256`.
 2. **Tag:** `git tag -a mac-vX.Y.Z -m "Kasumi for Mac X.Y.Z (experimental)"` on a commit on `main`, then push it.
 3. **Release:** `gh release create mac-vX.Y.Z --prerelease --title "Kasumi for Mac X.Y.Z (experimental)" --notes-file <file>` with both files attached. Notes: experimental, macOS 26 on Apple silicon only, user-facing changes, report problems on the issue tracker.
 4. **README:** point the Mac download link to the new tag; commit as `docs: Link Kasumi for Mac X.Y.Z`.
