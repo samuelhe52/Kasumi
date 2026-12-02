@@ -4,7 +4,9 @@ import PackageDescription
 // A checkout opts into its own Rust builds with `make native-local`.
 // Release automation replaces this block with immutable URLs and checksums.
 // BEGIN RELEASE NATIVE BINARIES
-let releasedNative: [String: (url: String, checksum: String)] = [:]
+let releasedNative: [String: (url: String, checksum: String)] = [
+    "KasumiNative": (url: "https://github.com/samuelhe52/Kasumi/releases/download/0.4.0/kasumi_native.xcframework.zip", checksum: "9496a1478750e82b9dc608771d37d10bcfdeed518e40bf8d9acc2009e62833e6"),
+]
 // END RELEASE NATIVE BINARIES
 let native = ".build/native"
 // Local mode changes this checkout-only switch for a tagged release.
