@@ -1,4 +1,4 @@
-- Switching between Reader and Source keeps your place in the document.
-- Documents you paste or download are named after their first heading.
-- Tables spread their columns across the available width.
-- Link underlines stay continuous in Chinese, Japanese and Korean text with mixed spacing.
+- Headings are ragged-right by default instead of justified.
+- Code tabs line up on four-space stops.
+- PDF exports keep at least two lines of a paragraph on each side of a page break.
+- The reader no longer fades when you resize its window.
