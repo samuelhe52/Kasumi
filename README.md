@@ -3,7 +3,7 @@
 
   <h1>Kasumi</h1>
 
-  <p>A native iOS reader for Markdown, set with care.</p>
+  <p>A beautiful iOS Markdown reader.</p>
 
   <p>
     <a href="https://apps.apple.com/app/id6836632794"><img src="https://img.shields.io/itunes/v/6836632794?label=App%20Store" alt="Kasumi version on the App Store" /></a>
