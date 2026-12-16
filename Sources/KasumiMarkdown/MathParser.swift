@@ -6,11 +6,14 @@ enum MathAccent {
     case hat, wideHat, tilde, wideTilde, bar, vector, dot, doubleDot, overline, underline, overbrace, underbrace
 }
 enum MathStyle { case display, text, script, scriptScript }
+enum MathColumns { case centered, display, aligned, cases, array([Character]) }
 
 indirect enum MathNode {
     case row([MathNode])
     case symbol(String, MathAtomClass)
-    case text(String)
+    case text(String, strong: Bool = false, emphasis: Bool = false)
+    case boxed(MathNode)
+    case phantom(MathNode, horizontal: Bool, vertical: Bool)
     case space(Double)
     case fraction(MathNode, MathNode, rule: Bool, display: Bool?)
     case scripts(MathNode, lower: MathNode?, upper: MathNode?, limits: Bool?)
@@ -18,10 +21,15 @@ indirect enum MathNode {
     case delimited(String, MathNode, String)
     case accent(MathAccent, MathNode)
     case alphabet(MathAlphabet, MathNode)
-    case matrix([[MathNode]], left: String, right: String, aligned: Bool)
+    case matrix([[MathNode]], left: String, right: String, columns: MathColumns)
     case overUnder(MathNode, above: MathNode?, below: MathNode?)
     case color(UInt32, MathNode)
     case style(MathStyle, MathNode)
+
+    var isEmptyRow: Bool {
+        if case .row(let nodes) = self { return nodes.isEmpty }
+        return false
+    }
 }
 
 struct ParsedMath {
@@ -91,6 +99,11 @@ struct MathParser {
             if case .command(let command) = tokens[cursor], let style = Self.styles[command] {
                 cursor += 1
                 nodes.append(.style(style, sequence(stoppingAt: stops)))
+                break
+            } else if case .command(let command) = tokens[cursor], let font = Self.declarations[command] {
+                // Unlike \mathrm{...}, \rm changes the rest of the group or alignment cell.
+                cursor += 1
+                nodes.append(.alphabet(font, sequence(stoppingAt: stops)))
                 break
             } else if tokens[cursor] == .character("^") || tokens[cursor] == .character("_") {
                 let upper = tokens[cursor] == .character("^")
@@ -187,7 +200,11 @@ struct MathParser {
         cursor += 1
         switch token {
         case .character(let c): return c == "." ? "" : String(c)
-        case .command(let c): return Self.delimiters[c] ?? Self.symbols[c]?.0 ?? c
+        case .command(let c):
+            if c == "{" || c == "}" { return c }
+            if let symbol = Self.symbols[c] { return symbol.0 }
+            diagnostics.append("Unsupported math delimiter \\\(c)")
+            return ""
         case .whitespace: return ""
         }
     }
@@ -205,7 +222,9 @@ struct MathParser {
         case .character("}"):
             diagnostics.append("Unexpected closing math brace")
             return .symbol("}", .closing)
-        case .character(let c): return .symbol(String(c), Self.atomClass(c))
+        case .character(let c):
+            if !c.isASCII, CJKFontRole.usesHanFont(c) { return .text(String(c)) }
+            return .symbol(String(c), Self.atomClass(c))
         case .command(let command):
             if let symbol = Self.symbols[command] { return .symbol(symbol.0, symbol.1) }
             if let value = Self.functions[command] { return .symbol(value, .function) }
@@ -213,6 +232,23 @@ struct MathParser {
             if let alphabet = Self.alphabets[command] { return .alphabet(alphabet, argument()) }
             if let accent = Self.accents[command] { return .accent(accent, argument()) }
             switch command {
+            case "not":
+                let node = argument()
+                if case .symbol(let value, _) = node, let negated = Self.negations[value] {
+                    return .symbol(negated, .relation)
+                }
+                diagnostics.append("Unsupported negated relation")
+                return node
+            case "boxed": return .boxed(argument())
+            case "phantom", "hphantom", "vphantom":
+                return .phantom(argument(), horizontal: command != "vphantom", vertical: command != "hphantom")
+            case "pmod", "pod":
+                var body: [MathNode] = [.space(1), .symbol("(", .opening)]
+                if command == "pmod" { body.append(.symbol("mod", .function)) }
+                body.append(argument())
+                body.append(.symbol(")", .closing))
+                return .row(body)
+            case "mod", "bmod": return .symbol("mod", .function)
             case "frac", "dfrac", "tfrac", "binom", "dbinom", "tbinom":
                 let numerator = argument()
                 let denominator = argument()
@@ -245,8 +281,12 @@ struct MathParser {
                 // Explicit sizing commands are preserved as delimiters; automatic
                 // enclosure sizing is provided by \left...\right.
                 return .symbol(delimiter(), .ordinary)
-            case "text", "textrm", "textnormal", "mbox": return .text(rawGroup())
-            case "operatorname": return .symbol(rawGroup(), .function)
+            case "text", "textrm", "textnormal", "mbox", "textbf", "textit", "emph":
+                return .text(rawGroup(), strong: command == "textbf", emphasis: command == "textit" || command == "emph")
+            case "operatorname":
+                let limits = cursor < tokens.count && tokens[cursor] == .character("*")
+                if limits { cursor += 1 }
+                return .scripts(.symbol(rawGroup(), .function), lower: nil, upper: nil, limits: limits)
             case "color", "textcolor":
                 let name = rawGroup()
                 let color = Self.color(name)
@@ -259,8 +299,14 @@ struct MathParser {
                 let below = argument()
                 return .overUnder(argument(), above: nil, below: below)
             case "begin": return environment(rawGroup())
+            case "substack":
+                guard cursor < tokens.count, tokens[cursor] == .character("{") else {
+                    diagnostics.append("Expected substack group")
+                    return .row([])
+                }
+                cursor += 1
+                return environment("substack", braced: true)
             case "{", "}", "_", "%", "#", "$", "&": return .symbol(command, .ordinary)
-            case "|": return .symbol("‖", .ordinary)
             case "\\": return .space(0)
             default:
                 diagnostics.append("Unsupported math command \\\(command)")
@@ -269,46 +315,66 @@ struct MathParser {
         }
     }
 
-    private mutating func environment(_ name: String) -> MathNode {
+    private mutating func environment(_ name: String, braced: Bool = false) -> MathNode {
         let delimiters: (String, String)
+        var columns = MathColumns.centered
         switch name {
-        case "matrix", "smallmatrix", "aligned", "align", "align*", "gathered", "gather", "gather*", "array":
+        case "matrix", "smallmatrix":
             delimiters = ("", "")
+        case "gathered", "gather", "gather*", "equation", "equation*":
+            delimiters = ("", "")
+            columns = .display
+        case "substack" where braced:
+            delimiters = ("", "")
+        case "aligned", "align", "align*", "split":
+            delimiters = ("", "")
+            columns = .aligned
+        case "array":
+            delimiters = ("", "")
+            let spec = rawGroup().filter { !$0.isWhitespace }
+            if spec.isEmpty || !spec.allSatisfy({ "lcr".contains($0) }) {
+                diagnostics.append("Unsupported array column specification")
+            }
+            columns = .array(Array(spec))
         case "pmatrix": delimiters = ("(", ")")
         case "bmatrix": delimiters = ("[", "]")
         case "Bmatrix": delimiters = ("{", "}")
         case "vmatrix": delimiters = ("|", "|")
         case "Vmatrix": delimiters = ("‖", "‖")
-        case "cases": delimiters = ("{", "")
+        case "cases":
+            delimiters = ("{", "")
+            columns = .cases
         default:
             diagnostics.append("Unsupported math environment \(name)")
             delimiters = ("", "")
         }
-        if name == "array" {
-            _ = rawGroup()
-            diagnostics.append("Array column specification is not yet applied")
-        }
+        let terminator: Token = braced ? .character("}") : .command("end")
         var rows: [[MathNode]] = []
         var row: [MathNode] = []
         while cursor < tokens.count {
-            row.append(sequence(stoppingAt: [.character("&"), .command("\\"), .command("end")]))
+            row.append(sequence(stoppingAt: [.character("&"), .command("\\"), terminator]))
             guard cursor < tokens.count else { break }
             let stop = tokens[cursor]
             cursor += 1
             if stop == .character("&") { continue }
+            if case .array(let spec) = columns, row.count > spec.count {
+                diagnostics.append("Too many array columns")
+            }
+            if stop == terminator {
+                if !braced {
+                    let end = rawGroup()
+                    if end != name { diagnostics.append("Mismatched math environment \(name)/\(end)") }
+                }
+                // A trailing \\ ends the last row; it doesn't create another one.
+                if row.count != 1 || !row[0].isEmptyRow { rows.append(row) }
+                return .matrix(rows, left: delimiters.0, right: delimiters.1, columns: columns)
+            }
             rows.append(row)
             row = []
-            if stop == .command("end") {
-                let end = rawGroup()
-                if end != name { diagnostics.append("Mismatched math environment \(name)/\(end)") }
-                return .matrix(
-                    rows, left: delimiters.0, right: delimiters.1, aligned: name.hasPrefix("align") || name == "cases")
-            }
         }
         if !row.isEmpty { rows.append(row) }
         diagnostics.append("Unclosed math environment \(name)")
-        return .matrix(
-            rows, left: delimiters.0, right: delimiters.1, aligned: name.hasPrefix("align") || name == "cases")
+        return .matrix(rows, left: delimiters.0, right: delimiters.1, columns: columns)
     }
 
     private static func atomClass(_ c: Character) -> MathAtomClass {
@@ -319,9 +385,14 @@ struct MathParser {
         if ",;:".contains(c) { return .punctuation }
         return .ordinary
     }
+    private static let negations = [
+        "=": "≠", "∈": "∉", "∋": "∌", "<": "≮", ">": "≯", "≤": "≰", "≥": "≱", "≡": "≢", "∼": "≁",
+        "≈": "≉", "≅": "≇", "⊂": "⊄", "⊃": "⊅", "⊆": "⊈", "⊇": "⊉", "∣": "∤", "∥": "∦"
+    ]
     private static let spaces: [String: Double] = [
         ",": 3.0 / 18, ":": 4.0 / 18, ";": 5.0 / 18, "!": -3.0 / 18, " ": 1.0 / 3, "quad": 1, "qquad": 2,
-        "enspace": 0.5, "thinspace": 3.0 / 18
+        "enspace": 0.5, "enskip": 0.5, "thinspace": 3.0 / 18, "medspace": 4.0 / 18, "thickspace": 5.0 / 18,
+        "negthinspace": -3.0 / 18, "negmedspace": -4.0 / 18, "negthickspace": -5.0 / 18, "space": 1.0 / 3
     ]
     private static let styles: [String: MathStyle] = [
         "displaystyle": .display, "textstyle": .text, "scriptstyle": .script, "scriptscriptstyle": .scriptScript
@@ -340,12 +411,16 @@ struct MathParser {
         uniqueKeysWithValues: [
             "sin", "cos", "tan", "cot", "sec", "csc", "sinh", "cosh", "tanh", "arcsin", "arccos", "arctan", "log", "ln",
             "exp", "lim", "limsup", "liminf", "max", "min", "sup", "inf", "det", "dim", "gcd", "Pr", "ker", "arg",
-            "deg", "hom"
+            "deg", "hom", "lg", "coth", "sech", "csch", "arccot", "arcsec", "arccsc", "argmin", "argmax",
+            "lcm", "sgn", "rank", "tr", "erf", "erfc", "injlim", "projlim"
         ].map { ($0, $0) })
+    private static let declarations: [String: MathAlphabet] = [
+        "rm": .upright, "bf": .bold, "it": .italic, "cal": .script, "sf": .sans, "tt": .monospace
+    ]
     private static let alphabets: [String: MathAlphabet] = [
         "mathrm": .upright, "mathnormal": .italic, "mathit": .italic, "mathbf": .bold, "boldsymbol": .bold,
         "mathbb": .doubleStruck, "mathcal": .script, "mathscr": .script, "mathfrak": .fraktur, "mathsf": .sans,
-        "mathtt": .monospace, "texttt": .monospace
+        "mathtt": .monospace, "texttt": .monospace, "bm": .bold, "Bbb": .doubleStruck
     ]
     private static let accents: [String: MathAccent] = [
         "hat": .hat, "widehat": .wideHat, "tilde": .tilde, "widetilde": .wideTilde, "bar": .bar, "vec": .vector,
@@ -354,7 +429,9 @@ struct MathParser {
     ]
     private static let delimiters = [
         "langle": "⟨", "rangle": "⟩", "lbrace": "{", "rbrace": "}", "lvert": "|", "rvert": "|", "lVert": "‖",
-        "rVert": "‖", "lfloor": "⌊", "rfloor": "⌋", "lceil": "⌈", "rceil": "⌉", "backslash": "\\"
+        "rVert": "‖", "lfloor": "⌊", "rfloor": "⌋", "lceil": "⌈", "rceil": "⌉", "backslash": "\\",
+        "vert": "|", "Vert": "‖", "|": "‖", "lbrack": "[", "rbrack": "]", "lparen": "(", "rparen": ")",
+        "llbracket": "⟦", "rrbracket": "⟧"
     ]
     private static let symbols: [String: (String, MathAtomClass)] = {
         var values: [String: (String, MathAtomClass)] = [:]
@@ -370,12 +447,21 @@ struct MathParser {
             "varsigma": "ς", "varphi": "ϕ", "infty": "∞", "partial": "∂", "nabla": "∇", "ell": "ℓ", "hbar": "ℏ",
             "imath": "ı", "jmath": "ȷ", "Re": "ℜ", "Im": "ℑ", "aleph": "ℵ", "emptyset": "∅", "varnothing": "∅",
             "forall": "∀", "exists": "∃", "neg": "¬", "ldots": "…", "dots": "…", "cdots": "⋯", "vdots": "⋮",
-            "ddots": "⋱", "angle": "∠", "prime": "′"
+            "ddots": "⋱", "angle": "∠", "prime": "′", "backprime": "‵", "degree": "°", "circledcirc": "⊚",
+            "nexists": "∄", "top": "⊤", "bot": "⊥", "complement": "∁", "wp": "℘", "varkappa": "ϰ",
+            "hslash": "ℏ", "lnot": "¬", "dotsb": "⋯", "dotsc": "…", "dotso": "…", "dotsm": "⋯",
+            "triangle": "△", "square": "□", "Box": "□", "blacksquare": "■", "checkmark": "✓",
+            "measuredangle": "∡", "flat": "♭", "natural": "♮", "sharp": "♯", "dagger": "†", "ddagger": "‡",
+            "colon": ":"
         ] { values[name] = (symbol, .ordinary) }
         for (name, symbol) in [
             "times": "×", "div": "÷", "cdot": "⋅", "pm": "±", "mp": "∓", "ast": "∗", "star": "⋆", "circ": "∘",
             "bullet": "∙", "cup": "∪", "cap": "∩", "setminus": "∖", "land": "∧", "wedge": "∧", "lor": "∨", "vee": "∨",
-            "oplus": "⊕", "otimes": "⊗", "odot": "⊙"
+            "oplus": "⊕", "otimes": "⊗", "odot": "⊙", "ominus": "⊖", "oslash": "⊘", "circledast": "⊛",
+            "boxplus": "⊞", "boxminus": "⊟", "boxtimes": "⊠", "diamond": "⋄", "bigcirc": "◯",
+            "sqcup": "⊔", "sqcap": "⊓", "uplus": "⊎", "amalg": "⨿", "smallsetminus": "∖", "wr": "≀",
+            "triangleleft": "◃", "triangleright": "▹", "bigtriangleup": "△", "bigtriangledown": "▽",
+            "ltimes": "⋉", "rtimes": "⋊", "And": "&"
         ] { values[name] = (symbol, .binary) }
         for (name, symbol) in [
             "le": "≤", "leq": "≤", "ge": "≥", "geq": "≥", "ne": "≠", "neq": "≠", "equiv": "≡", "approx": "≈",
@@ -383,15 +469,27 @@ struct MathParser {
             "supset": "⊃", "subseteq": "⊆", "supseteq": "⊇", "to": "→", "rightarrow": "→", "leftarrow": "←",
             "leftrightarrow": "↔", "Rightarrow": "⇒", "Leftarrow": "⇐", "Leftrightarrow": "⇔", "implies": "⇒",
             "iff": "⟺", "mapsto": "↦", "perp": "⊥", "parallel": "∥", "mid": "∣", "ll": "≪", "gg": "≫", "prec": "≺",
-            "succ": "≻"
+            "succ": "≻", "preceq": "≼", "succeq": "≽", "lesssim": "≲", "gtrsim": "≳",
+            "leqslant": "⩽", "geqslant": "⩾", "lt": "<", "gt": ">", "nless": "≮", "ngtr": "≯",
+            "nleq": "≰", "ngeq": "≱", "nsim": "≁", "napprox": "≉", "nequiv": "≢", "ncong": "≇",
+            "subsetneq": "⊊", "supsetneq": "⊋", "subsetneqq": "⫋", "supsetneqq": "⫌",
+            "nsubseteq": "⊈", "nsupseteq": "⊉", "owns": "∋",
+            "sqsubseteq": "⊑", "sqsupseteq": "⊒", "nmid": "∤", "nparallel": "∦", "bowtie": "⋈",
+            "vdash": "⊢", "dashv": "⊣", "models": "⊨", "vDash": "⊨", "therefore": "∴", "because": "∵",
+            "doteq": "≐", "triangleq": "≜", "coloneqq": "≔", "coloneq": "≔", "eqqcolon": "≕", "asymp": "≍",
+            "gets": "←", "impliedby": "⟸", "longleftarrow": "⟵", "longrightarrow": "⟶",
+            "longleftrightarrow": "⟷", "Longleftarrow": "⟸", "Longrightarrow": "⟹", "Longleftrightarrow": "⟺",
+            "longmapsto": "⟼", "hookleftarrow": "↩", "hookrightarrow": "↪", "twoheadrightarrow": "↠",
+            "twoheadleftarrow": "↞", "rightsquigarrow": "⇝", "rightleftharpoons": "⇌", "leftrightharpoons": "⇋",
+            "leftharpoonup": "↼", "leftharpoondown": "↽", "rightharpoonup": "⇀", "rightharpoondown": "⇁",
+            "uparrow": "↑", "downarrow": "↓", "updownarrow": "↕", "Uparrow": "⇑", "Downarrow": "⇓",
+            "Updownarrow": "⇕", "nearrow": "↗", "searrow": "↘", "swarrow": "↙", "nwarrow": "↖"
         ] { values[name] = (symbol, .relation) }
         for (name, symbol) in [
             "sum": "∑", "prod": "∏", "coprod": "∐", "int": "∫", "iint": "∬", "iiint": "∭", "oint": "∮", "bigcup": "⋃",
-            "bigcap": "⋂", "bigvee": "⋁", "bigwedge": "⋀", "bigoplus": "⨁", "bigotimes": "⨂"
+            "bigcap": "⋂", "bigvee": "⋁", "bigwedge": "⋀", "bigoplus": "⨁", "bigotimes": "⨂",
+            "bigodot": "⨀", "biguplus": "⨄", "bigsqcup": "⨆", "iiiint": "⨌", "oiint": "∯", "oiiint": "∰"
         ] { values[name] = (symbol, .largeOperator) }
-        for (name, symbol) in ["subsetneqq": "⫋", "supsetneqq": "⫌", "subsetneq": "⊊", "supsetneq": "⊋"] {
-            values[name] = (symbol, .relation)
-        }
         for (name, symbol) in delimiters { values[name] = (symbol, .ordinary) }
         return values
     }()

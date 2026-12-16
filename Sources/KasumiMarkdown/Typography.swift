@@ -264,7 +264,8 @@ struct Typography: Codable, Equatable, Sendable {
                 continue
             }
             if run.traits.contains(.math), !isCode {
-                let attachment = MathAttachment(source: run.text, size: pointSize, display: false, options: mathOptions)
+                let attachment = MathAttachment(
+                    source: run.text, size: pointSize, display: false, options: mathOptions, textStyle: self)
                 let piece = NSMutableAttributedString(
                     attributedString: attachment.attributed(
                         color: foreground, fallbackFont: font(size: pointSize * 0.88, code: true)))

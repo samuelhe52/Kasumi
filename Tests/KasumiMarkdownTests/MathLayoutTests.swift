@@ -126,6 +126,111 @@ fileprivate struct MathSnapshot: Decodable {
     #expect(monospace.parse().diagnostics.isEmpty)
 }
 
+@Test func boxedMathEnclosesDisplayFractionsAndRetainsTheSource() throws {
+    let source = #"\boxed{\frac{a}{b}}"#
+    let attachment = MathAttachment(source: source, size: 20, display: false)
+    let box = attachment.result.box
+    let fraction = MathTypesetter.layout(#"\frac{a}{b}"#, size: 20, display: true).box
+    let rules = box.drawings.compactMap { drawing -> CGRect? in
+        if case .rule(let rect) = drawing { return rect }
+        return nil
+    }
+    let bar = try #require(rules.first)
+    #expect(rules.count == 5)
+    guard case .rule(let unboxedBar) = fraction.drawings.last else {
+        Issue.record("Missing fraction bar")
+        return
+    }
+    #expect(bar.width == unboxedBar.width)
+    #expect(bar.minX > 0 && bar.maxX < box.width)
+    #expect(rules.contains { $0.minX == 0 && $0.width == box.width && $0.minY == -box.descent })
+    #expect(rules.contains { $0.minX == 0 && $0.height == box.height })
+    #expect(rules.contains { $0.maxX == box.width && $0.height == box.height })
+    #expect(box.ascent > fraction.ascent && box.descent > fraction.descent)
+    #expect(DocumentTextMap(attachment.attributed(color: .black)).string == source)
+}
+
+@Test func mathCommandsKeepTheirGlyphsAndGroupScope() throws {
+    func glyphs(_ source: String) -> [CGGlyph] {
+        let result = MathTypesetter.layout(source, size: 18, display: true)
+        #expect(result.diagnostics.isEmpty, "\(source): \(result.diagnostics)")
+        return result.box.drawings.compactMap {
+            if case .glyph(_, let glyph, _) = $0 { return glyph }
+            return nil
+        }
+    }
+    #expect(glyphs(#"C_{\rm FB}x"#) == glyphs(#"C_{\mathrm{FB}}x"#))
+    #expect(glyphs(#"{\rm ab}c"#) != glyphs(#"\mathrm{abc}"#))
+    #expect(glyphs(#"\bm{\alpha}"#) != glyphs(#"\alpha"#))
+    #expect(glyphs(#"\longrightarrow\Longleftrightarrow\longmapsto\hookrightarrow"#) == glyphs("⟶⟺⟼↪"))
+    #expect(glyphs(#"\not\in\not=\nsubseteq\therefore\leqslant"#) == glyphs("∉≠⊈∴⩽"))
+    #expect(glyphs(#"\left\Vert x\right\Vert"#) == glyphs(#"\left\|x\right\|"#))
+    #expect(glyphs(#"\hphantom{a}b\vphantom{x}"#) == glyphs("b"))
+    #expect(glyphs(#"\sum_{\substack{i=1\\j=2}}^n i"#).count == 9)
+}
+
+@Test func mathArrayHonorsColumnAlignmentAndRejectsUnsupportedSpecifications() throws {
+    func origins(_ source: String) -> [CGPoint] {
+        MathTypesetter.layout(source, size: 16, display: true).box.drawings.compactMap {
+            if case .glyph(_, _, let point) = $0 { return point }
+            return nil
+        }
+    }
+    let points = origins(#"\begin{array}{lr}xx&x\\x&xx\\\end{array}"#)
+    try #require(points.count == 6)
+    #expect(points[0].x == points[3].x)
+    #expect(abs(points[2].x - points[5].x) < 0.001)
+    #expect(points[3].y < points[0].y)
+    for source in [#"\begin{array}{l}x&y\end{array}"#, #"\begin{array}{c|r}x&y\end{array}"#, #"\not\unknown"#] {
+        let attachment = MathAttachment(source: source, size: 16, display: true)
+        #expect(attachment.attributed(color: .black).string == source)
+    }
+}
+
+@Test func mathLabelsUseTextShapingWithoutDiscardingSurroundingMath() throws {
+    let style = Typography()
+    let source = #"M_{斜}=\text{向上次数}-\text{向下次数}"#
+    let document = DocumentParser.parse("$\(source)$\n\n$$\(source)$$")
+    let layout = DocumentTypesetter.layout(document, width: 500, style: style)
+    var labels: [CTLine] = []
+    layout.text.enumerateAttribute(.kasumiMath, in: NSRange(location: 0, length: layout.text.length)) { value, _, _ in
+        guard let attachment = value as? MathAttachment else { return }
+        for drawing in attachment.result.box.drawings {
+            if case .text(let line, _) = drawing { labels.append(line) }
+        }
+    }
+    #expect(labels.map { CTLineGetStringRange($0).length } == [1, 4, 4, 1, 4, 4])
+    #expect(layout.textMap.matches(source).count == 2)
+    for line in labels {
+        for run in CTLineGetGlyphRuns(line) as! [CTRun] {
+            let font = (CTRunGetAttributes(run) as NSDictionary)[kCTFontAttributeName] as! CTFont
+            #expect(CTFontCopyPostScriptName(font) as String != "LastResort")
+        }
+    }
+}
+
+@Test func mathLabelDoesNotShiftFollowingSymbols() throws {
+    let box = MathTypesetter.layout(#"\text{向上次数}\longrightarrow"#, size: 24, display: true, textStyle: Typography()).box
+    guard case .glyph(_, _, let arrow) = box.drawings.last else {
+        Issue.record("Expected an arrow after the label")
+        return
+    }
+    func pixels(_ box: MathBox) throws -> Data {
+        let context = try #require(CGContext(
+            data: nil, width: 96, height: 48, bitsPerComponent: 8, bytesPerRow: 96,
+            space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue))
+        context.translateBy(x: -arrow.x, y: 16)
+        box.draw(in: context, color: .white)
+        return Data(bytes: try #require(context.data), count: 96 * 48)
+    }
+    var arrowOnly = box
+    arrowOnly.drawings.removeFirst()
+    let expected = try pixels(arrowOnly)
+    let actual = try pixels(box)
+    #expect(expected.contains { $0 > 128 })
+    #expect(actual == expected)
+}
+
 @Test func adjacentEqualObjectsKeepSeparateSemanticCopiesAndOffsets() {
     let object = MathAttachment(source: "x_i", size: 16, display: false).attributed(color: .black)
     let string = NSMutableAttributedString(attributedString: object)

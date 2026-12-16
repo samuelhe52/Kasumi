@@ -43,6 +43,9 @@ struct MathBox {
                 case .text(let line, let point):
                     context.textPosition = point
                     CTLineDraw(line, context)
+                    // CTLineDraw advances the text matrix. Glyph coordinates are
+                    // absolute within the box, not relative to the last label.
+                    context.textMatrix = .identity
                 case .glyph(let font, let glyph, let point):
                     var glyph = glyph
                     var point = point
@@ -70,10 +73,10 @@ struct MathLayoutResult {
 }
 
 enum MathTypesetter {
-    static func layout(_ source: String, size: CGFloat, display: Bool, options: MathProfileOptions = .init())
-        -> MathLayoutResult
-    {
-        MathLayoutEngine(options: options).layout(source, size: size, display: display)
+    static func layout(
+        _ source: String, size: CGFloat, display: Bool, options: MathProfileOptions = .init(), textStyle: Typography? = nil
+    ) -> MathLayoutResult {
+        MathLayoutEngine(options: options, textStyle: textStyle).layout(source, size: size, display: display)
     }
 }
 
@@ -83,7 +86,12 @@ fileprivate final class MathLayoutEngine {
     let options: MathProfileOptions
     private var diagnostics: [String] = []
 
-    init(options: MathProfileOptions) { self.options = options }
+    private let textStyle: Typography?
+
+    init(options: MathProfileOptions, textStyle: Typography?) {
+        self.options = options
+        self.textStyle = textStyle
+    }
 
     private func missingGlyph(_ scalar: Unicode.Scalar) {
         diagnostics.append(
@@ -105,6 +113,34 @@ fileprivate final class MathLayoutEngine {
         if level == 0 { return size * metrics.scriptPercentScaleDown }
         if level == 1 { return size * metrics.scriptScriptPercentScaleDown / metrics.scriptPercentScaleDown }
         return size
+    }
+
+    /// Text inside math uses the document's font cascade, but inherits the formula's paint color.
+    private func label(_ value: String, size: CGFloat, strong: Bool, emphasis: Bool, level: Int) -> MathBox {
+        guard !value.isEmpty else { return MathBox() }
+        if textStyle == nil, !strong, !emphasis, value.utf8.allSatisfy({ $0 < 128 }) {
+            return text(value, size: size, level: level)
+        }
+        let style = textStyle ?? Typography()
+        let base = style.font(size: size, strong: strong, emphasis: emphasis)
+        let attributed = NSMutableAttributedString(
+            string: value,
+            attributes: [.font: base, NSAttributedString.Key(kCTForegroundColorFromContextAttributeName as String): true])
+        var han: PlatformFont?
+        var offset = 0
+        for character in value {
+            let length = String(character).utf16.count
+            if CJKFontRole.usesHanFont(character) {
+                if han == nil { han = style.font(size: size, strong: strong, emphasis: emphasis, cjk: true) }
+                attributed.addAttribute(.font, value: han!, range: NSRange(location: offset, length: length))
+            }
+            offset += length
+        }
+        let line = CTLineCreateWithAttributedString(MissingGlyphFallback.applying(to: attributed))
+        let bounds = CTLineGetBoundsWithOptions(line, .useGlyphPathBounds)
+        return MathBox(
+            width: CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil)),
+            ascent: max(0, bounds.maxY), descent: max(0, -bounds.minY), drawings: [.text(line, .zero)])
     }
 
     private func text(_ value: String, size: CGFloat, alphabet: MathAlphabet = .upright, level: Int = 0) -> MathBox {
@@ -220,7 +256,26 @@ fileprivate final class MathLayoutEngine {
             }
             return text(
                 value == "-" ? "−" : value, size: size, alphabet: kind == .function ? .upright : alphabet, level: level)
-        case .text(let value): return text(value, size: size, level: level)
+        case .text(let value, let strong, let emphasis):
+            return label(value, size: size, strong: strong, emphasis: emphasis, level: level)
+        case .boxed(let body):
+            let b = layout(body, size: size, level: level, display: true, alphabet: alphabet)
+            let rule = m.fractionRuleThickness
+            let inset = size * 0.3 + rule
+            let width = b.width + 2 * inset
+            var result = MathBox(width: width, ascent: b.ascent + inset, descent: b.descent + inset)
+            result.add(b, x: inset)
+            for y in [-result.descent, result.ascent - rule] {
+                result.drawings.append(.rule(CGRect(x: 0, y: y, width: width, height: rule)))
+            }
+            for x in [CGFloat.zero, width - rule] {
+                result.drawings.append(.rule(CGRect(x: x, y: -result.descent, width: rule, height: result.height)))
+            }
+            return result
+        case .phantom(let body, let horizontal, let vertical):
+            let b = layout(body, size: size, level: level, display: display, alphabet: alphabet)
+            return MathBox(
+                width: horizontal ? b.width : 0, ascent: vertical ? b.ascent : 0, descent: vertical ? b.descent : 0)
         case .space(let em): return MathBox(width: CGFloat(em) * size)
         case .alphabet(let choice, let body):
             return layout(body, size: size, level: level, display: display, alphabet: choice)
@@ -320,7 +375,7 @@ fileprivate final class MathLayoutEngine {
             }
             let isOperator = atomClass(base) == .largeOperator || atomClass(base) == .function
             let isIntegral: Bool
-            if case .symbol(let value, _) = base { isIntegral = "∫∬∭∮".contains(value) } else { isIntegral = false }
+            if case .symbol(let value, _) = base { isIntegral = "∫∬∭∮∯∰⨌".contains(value) } else { isIntegral = false }
             if limits ?? (display && isOperator && !isIntegral) {
                 return limitsBox(b, above: hi, below: lo, size: size)
             }
@@ -441,9 +496,14 @@ fileprivate final class MathLayoutEngine {
             }
 
             return result
-        case .matrix(let rows, let left, let right, let aligned):
+        case .matrix(let rows, let left, let right, let columns):
+            let displayCells: Bool
+            switch columns {
+            case .aligned, .display: displayCells = true
+            default: displayCells = false
+            }
             let boxes = rows.map { row in
-                row.map { layout($0, size: size, level: level, display: false, alphabet: alphabet) }
+                row.map { layout($0, size: size, level: level, display: displayCells, alphabet: alphabet) }
             }
             let count = boxes.map(\.count).max() ?? 0
             guard count > 0 else { return MathBox() }
@@ -458,11 +518,28 @@ fileprivate final class MathLayoutEngine {
                 let baseline = -down - ascent
                 var x: CGFloat = 0
                 for (i, b) in row.enumerated() {
-                    let offset = aligned ? (i % 2 == 0 ? widths[i] - b.width : 0) : (widths[i] - b.width) / 2
+                    let slack = widths[i] - b.width
+                    let offset: CGFloat
+                    let gap: CGFloat
+                    switch columns {
+                    case .centered, .display:
+                        offset = slack / 2
+                        gap = size * 0.625
+                    case .aligned:
+                        offset = i.isMultiple(of: 2) ? slack : 0
+                        gap = i.isMultiple(of: 2) ? size * 5 / 18 : size
+                    case .cases:
+                        offset = 0
+                        gap = size
+                    case .array(let spec):
+                        offset = spec[i] == "r" ? slack : spec[i] == "l" ? 0 : slack / 2
+                        gap = size
+                    }
                     result.add(b, x: x + offset, y: baseline)
-                    x += widths[i] + (aligned && i % 2 == 0 ? 0 : size * 0.625)
+                    x += widths[i]
+                    if i + 1 < row.count { x += gap }
                 }
-                result.width = max(result.width, x - size * 0.625)
+                result.width = max(result.width, x)
                 down += ascent + descent
             }
             let height = down
@@ -529,6 +606,8 @@ fileprivate final class MathLayoutEngine {
             if upper { target = 0x1D400 + v - 65 }
             if lower { target = 0x1D41A + v - 97 }
             if digit { target = 0x1D7CE + v - 48 }
+            if (0x391...0x3A9).contains(v) { target = 0x1D6A8 + v - 0x391 }
+            if (0x3B1...0x3C9).contains(v) { target = 0x1D6C2 + v - 0x3B1 }
         case .doubleStruck:
             if upper {
                 target =

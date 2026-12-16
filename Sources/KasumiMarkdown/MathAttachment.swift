@@ -17,10 +17,12 @@ final class MathAttachment: NSObject {
     let source: String
     let result: MathLayoutResult
     private let pointSize: CGFloat
-    init(source: String, size: CGFloat, display: Bool, options: MathProfileOptions = .init()) {
+    init(
+        source: String, size: CGFloat, display: Bool, options: MathProfileOptions = .init(), textStyle: Typography? = nil
+    ) {
         self.source = source
         self.pointSize = size
-        self.result = MathTypesetter.layout(source, size: size, display: display, options: options)
+        self.result = MathTypesetter.layout(source, size: size, display: display, options: options, textStyle: textStyle)
     }
 
     func attributed(color: PlatformColor, fallbackFont: PlatformFont? = nil) -> NSAttributedString {
