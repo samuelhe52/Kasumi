@@ -63,7 +63,6 @@ struct ReaderScreen: View {
 
     var body: some View {
         readerChrome
-            .background(paper.ignoresSafeArea())
             .background {
                 if #unavailable(iOS 26.0) {
                     Color.clear.alert(
@@ -335,6 +334,9 @@ struct ReaderScreen: View {
         )
         // Paint behind the toolbars and keyboard; the panes manage their scroll insets.
         .ignoresSafeArea(.all, edges: paneEdges)
+        // Paint inside the inspector's content host so the paper reaches the
+        // horizontal safe-area edges while the panes stay within them.
+        .background(paper, ignoresSafeAreaEdges: .all)
     }
 
     private var outlineSheet: some View {
