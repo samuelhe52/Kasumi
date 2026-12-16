@@ -19,7 +19,7 @@
     "id": "line_spacing",
     "label": "Line spacing",
     "kind": "number",
-    "defaultValue": 1.6,
+    "defaultValue": 1.65,
     "choices": [],
     "parserRange": [
       1.0,

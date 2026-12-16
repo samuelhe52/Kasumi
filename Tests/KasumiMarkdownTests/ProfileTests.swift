@@ -22,7 +22,7 @@ fileprivate struct ProfileFactoryExpectation {
         var result: [ProfileField: ProfileValue] = [
             .latinFamily: .string(latin), .hanFamily: .string(han),
             .hanBaseline: .number(bodyBaseline), .headingHanBaseline: .number(headingBaseline),
-            .lineSpacing: .number(1.7)
+            .lineSpacing: .number(1.65)
         ]
         result.merge(extra) { _, new in new }
         return result
@@ -48,7 +48,7 @@ fileprivate let nativeProfileFactories: [ProfileFactoryExpectation] = [
         extra: [.paraSeparation: .string("indent"), .cjkItalicFace: .string("kai"), .hangingPunctuation: .flag(true)])
 ]
 
-@Test func profileFactoriesPreserveAllSevenNativeSparseBundles() throws {
+@Test func profileFactoriesPreserveAllSevenSparseBundles() throws {
     #expect(BuiltinProfiles.all.map(\.id) == nativeProfileFactories.map(\.id))
     #expect(ProfileField.allCases.count == 50)
     var explicitValues = 0
@@ -70,9 +70,9 @@ fileprivate let nativeProfileFactories: [ProfileFactoryExpectation] = [
     #expect(avenir.factory[.codeFamily] == nil)
 }
 
-@Test func profileSchemaDefaultsMatchNativeReferenceInsteadOfPresetOverrides() {
+@Test func profileSchemaDefaultsResolveMissingFields() {
     let expected: [ProfileField: ProfileValue] = [
-        .baseSize: .number(16), .lineSpacing: .number(1.6),
+        .baseSize: .number(16), .lineSpacing: .number(1.65),
         .paraSpaceBefore: .number(0), .paraSpaceAfter: .number(0.75),
         .headingSpaceBefore: .number(0.8), .headingSpaceAfter: .number(0.4),
         .headingScale: .numbers([1.6, 1.5, 1.4, 1.3, 1.2, 1.1]),
@@ -97,7 +97,7 @@ fileprivate let nativeProfileFactories: [ProfileFactoryExpectation] = [
     #expect(expected.count == 50)
     #expect(ProfileSchema.specifications.count == 50)
     for (field, value) in expected {
-        #expect(ProfileValues().resolved(field) == value, "Native nil fallback for \(field.rawValue)")
+        #expect(ProfileValues().resolved(field) == value, "Fallback for \(field.rawValue)")
     }
 }
 
@@ -172,7 +172,7 @@ fileprivate let nativeProfileFactories: [ProfileFactoryExpectation] = [
     #expect(typography.firstLineIndent == 2)
     #expect(typography.paraSpaceBetween == 0)
     #expect(typography.paraSpaceAfter == 0.75)
-    #expect(typography.lineSpacing == 1.7)
+    #expect(typography.lineSpacing == 1.65)
     #expect(typography.headingSpaceBefore == 0.8 && typography.headingSpaceAfter == 0.4)
     #expect(typography.codeFamily.isEmpty)
     let explicit = book.effective.merging(
@@ -323,16 +323,16 @@ fileprivate let nativeProfileFactories: [ProfileFactoryExpectation] = [
     #expect(library.selected.origin == .user && library.selected.name == "Untitled")
     #expect(library.selected.factory.isEmpty && library.selected.delta.isEmpty)
     let style = Typography().applying(library.selected.effective)
-    #expect(style.size == 16 && style.lineSpacing == 1.6 && style.hanBaseline == 0)
+    #expect(style.size == 16 && style.lineSpacing == 1.65 && style.hanBaseline == 0)
     let source = try library.selected.exportedSource()
     #expect(!source.contains("[anchor]"))
-    #expect(source.contains("# base_size = 16") && source.contains("# line_spacing = 1.6"))
+    #expect(source.contains("# base_size = 16") && source.contains("# line_spacing = 1.65"))
     #expect(try ProfileFileDocument(source).name == "Untitled")
     #expect(try ProfileValues.parse(source).isEmpty)
     try library.set(.number(1.7), for: .lineSpacing)
     #expect(library.selected.isModified)
     library.selectedID = "serif"
-    try library.set(.number(1.7), for: .lineSpacing)
+    try library.set(.number(1.65), for: .lineSpacing)
     #expect(!library.selected.isModified)  // Redundant delta is not a native modification.
 }
 

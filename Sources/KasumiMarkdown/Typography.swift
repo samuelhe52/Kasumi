@@ -9,7 +9,8 @@ import Foundation
 
 struct Typography: Codable, Equatable, Sendable {
     var size: Double = 16
-    var lineSpacing: Double = 1.7
+    static let defaultLineSpacing = ProfileField.lineSpacing.specification.defaultValue.number!
+    var lineSpacing = defaultLineSpacing
     var latinFamily = "New York"
     var hanFamily = "Songti SC"
     var codeFamily = ""
@@ -380,7 +381,8 @@ struct ParagraphLayout {
 
 enum ParagraphTypesetter {
     static func layout(
-        _ attributed: NSAttributedString, width: CGFloat, fontSize: CGFloat, lineSpacing: CGFloat = 1.7,
+        _ attributed: NSAttributedString, width: CGFloat, fontSize: CGFloat,
+        lineSpacing: CGFloat = Typography.defaultLineSpacing,
         alignment: ParagraphAlignment = .justified, indent: CGFloat = 0, verbatim: Bool = false,
         profileValues: ProfileValues? = nil, outerWidth: CGFloat? = nil, baseEm: CGFloat? = nil,
         preparation: ParagraphPreparation? = nil, deferFragments: Bool = false

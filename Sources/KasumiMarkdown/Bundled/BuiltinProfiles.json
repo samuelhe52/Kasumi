@@ -7,7 +7,7 @@
       "han_family": "Songti SC",
       "han_baseline": 0.04,
       "heading_han_baseline": 0.06,
-      "line_spacing": 1.7
+      "line_spacing": 1.65
     }
   },
   {
@@ -19,7 +19,7 @@
       "latin_scale": 0.97,
       "han_baseline": 0.04,
       "heading_han_baseline": 0.06,
-      "line_spacing": 1.7
+      "line_spacing": 1.65
     }
   },
   {
@@ -30,7 +30,7 @@
       "han_family": "PingFang SC",
       "han_baseline": 0.02,
       "heading_han_baseline": 0.04,
-      "line_spacing": 1.7
+      "line_spacing": 1.65
     }
   },
   {
@@ -41,7 +41,7 @@
       "han_family": "Songti SC",
       "han_baseline": 0.04,
       "heading_han_baseline": 0.02,
-      "line_spacing": 1.7
+      "line_spacing": 1.65
     }
   },
   {
@@ -52,7 +52,7 @@
       "han_family": "PingFang SC",
       "han_baseline": 0.0,
       "heading_han_baseline": 0.02,
-      "line_spacing": 1.7
+      "line_spacing": 1.65
     }
   },
   {
@@ -63,7 +63,7 @@
       "han_family": "Songti TC",
       "han_baseline": 0.04,
       "heading_han_baseline": 0.06,
-      "line_spacing": 1.7
+      "line_spacing": 1.65
     }
   },
   {
@@ -74,7 +74,7 @@
       "han_family": "Songti SC",
       "han_baseline": 0.04,
       "heading_han_baseline": 0.06,
-      "line_spacing": 1.7,
+      "line_spacing": 1.65,
       "para_separation": "indent",
       "cjk_italic_face": "kai",
       "hanging_punctuation": true
