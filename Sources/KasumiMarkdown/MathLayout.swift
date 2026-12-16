@@ -238,12 +238,25 @@ fileprivate final class MathLayoutEngine {
 
     private func atomClass(_ node: MathNode) -> MathAtomClass {
         switch node {
-        case .symbol(_, let kind): return kind
+        case .symbol(_, let kind): return kind == .limitsFunction ? .function : kind
         case .scripts(let base, _, _, _), .alphabet(_, let base), .accent(_, let base), .color(_, let base),
             .style(_, let base):
             return atomClass(base)
         case .delimited, .matrix, .fraction: return .ordinary
         default: return .ordinary
+        }
+    }
+
+    private func usesDisplayLimits(_ node: MathNode) -> Bool {
+        switch node {
+        case .symbol(let value, .largeOperator):
+            return !"∫∬∭∮∯∰⨌".contains(value)
+        case .symbol(_, .limitsFunction):
+            return true
+        case .alphabet(_, let base), .color(_, let base):
+            return usesDisplayLimits(base)
+        default:
+            return false
         }
     }
 
@@ -255,7 +268,8 @@ fileprivate final class MathLayoutEngine {
                 return glyph(value, size: size, minimumHeight: display ? m.displayOperatorMinHeight : 0, centered: true)
             }
             return text(
-                value == "-" ? "−" : value, size: size, alphabet: kind == .function ? .upright : alphabet, level: level)
+                value == "-" ? "−" : value, size: size,
+                alphabet: kind == .function || kind == .limitsFunction ? .upright : alphabet, level: level)
         case .text(let value, let strong, let emphasis):
             return label(value, size: size, strong: strong, emphasis: emphasis, level: level)
         case .boxed(let body):
@@ -373,10 +387,7 @@ fileprivate final class MathLayoutEngine {
             let hi = upper.map {
                 layout($0, size: scriptSize, level: min(2, level + 1), display: false, alphabet: alphabet)
             }
-            let isOperator = atomClass(base) == .largeOperator || atomClass(base) == .function
-            let isIntegral: Bool
-            if case .symbol(let value, _) = base { isIntegral = "∫∬∭∮∯∰⨌".contains(value) } else { isIntegral = false }
-            if limits ?? (display && isOperator && !isIntegral) {
+            if limits ?? (display && usesDisplayLimits(base)) {
                 return limitsBox(b, above: hi, below: lo, size: size)
             }
             var result = b

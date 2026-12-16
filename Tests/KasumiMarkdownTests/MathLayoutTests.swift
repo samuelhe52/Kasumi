@@ -115,6 +115,46 @@ fileprivate struct MathSnapshot: Decodable {
     #expect(page.backgrounds.isEmpty)
 }
 
+@Test func mathOperatorScriptPlacement() {
+    let side = [
+        "sin", "cos", "tan", "cot", "sec", "csc", "sinh", "cosh", "tanh", "arcsin", "arccos", "arctan",
+        "log", "ln", "exp", "dim", "ker", "arg", "deg", "hom", "lg", "coth", "sech", "csch",
+        "arccot", "arcsec", "arccsc", "lcm", "sgn", "rank", "tr", "erf", "erfc",
+        "int", "iint", "iiint", "iiiint", "oint", "oiint", "oiiint"
+    ].map { "\\" + $0 } + [#"\operatorname{foo}"#]
+    let limits = [
+        "lim", "limsup", "liminf", "max", "min", "sup", "inf", "det", "gcd", "Pr", "argmin", "argmax",
+        "injlim", "projlim", "sum", "prod", "coprod", "bigcup", "bigcap", "bigvee", "bigwedge",
+        "bigoplus", "bigotimes", "bigodot", "biguplus", "bigsqcup"
+    ].map { "\\" + $0 } + [#"\operatorname*{foo}"#]
+
+    func positions(_ source: String, display: Bool) -> [CGPoint] {
+        let result = MathTypesetter.layout(source, size: 20, display: display)
+        #expect(result.diagnostics.isEmpty, "\(source): \(result.diagnostics)")
+        return result.box.drawings.compactMap {
+            if case .glyph(_, _, let position) = $0 { return position }
+            return nil
+        }
+    }
+    for op in side + limits {
+        for display in [false, true] {
+            let normal = positions(op + "_i^j", display: display)
+            let forcedSide = positions(op + #"\nolimits_i^j"#, display: display)
+            let forcedLimits = positions(op + #"\limits_i^j"#, display: display)
+            #expect(normal == (display && limits.contains(op) ? forcedLimits : forcedSide), "\(op), display=\(display)")
+            #expect(forcedSide != forcedLimits, "\(op), display=\(display)")
+            #expect(positions(op + #"_i^j\limits"#, display: display) == forcedLimits)
+            #expect(positions(op + #"_i^j\nolimits"#, display: display) == forcedSide)
+        }
+    }
+    for display in [false, true] {
+        #expect(positions(#"x\operatorname{lim}y"#, display: display)
+            == positions(#"x\operatorname*{lim}y"#, display: display))
+        #expect(positions(#"x\lim y"#, display: display)
+            == positions(#"x\operatorname*{lim}y"#, display: display))
+    }
+}
+
 @Test func mathParsingKeepsGroupsMatricesAndMalformedInputBounded() {
     var parser = MathParser(#"\sqrt[3]{x_i^2}+\frac{a}{b}+\left(\begin{matrix}a&b\\c&d\end{matrix}\right)"#)
     #expect(parser.parse().diagnostics.isEmpty)

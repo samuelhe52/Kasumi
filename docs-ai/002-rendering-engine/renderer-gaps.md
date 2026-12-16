@@ -29,8 +29,7 @@ that fixes it; add one when a limitation is found and not fixed.
 - Math: an unsupported command or a symbol missing from the math font makes the
   whole formula appear as TeX source. `array` columns accept only `l`, `c` and
   `r`, not rules or paragraph columns. Row spacing such as `\\[4pt]` prints the
-  bracketed length, and `\big`-style sizes are ignored. `\operatorname*` stacks
-  its limits even in inline math. `\(...\)` cannot span lines.
+  bracketed length, and `\big`-style sizes are ignored. `\(...\)` cannot span lines.
 - Display math: `$$` and `\[` must open a line, and their closers must end one.
   Otherwise `$$x$$` is inline math and `\[x\]` is bracketed text. Delimiters
   can pair across list and quote boundaries, so an unclosed `$$` can absorb

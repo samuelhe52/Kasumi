@@ -1,6 +1,6 @@
 import Foundation
 
-enum MathAtomClass { case ordinary, binary, relation, opening, closing, punctuation, largeOperator, function }
+enum MathAtomClass { case ordinary, binary, relation, opening, closing, punctuation, largeOperator, function, limitsFunction }
 enum MathAlphabet { case italic, upright, bold, doubleStruck, script, fraktur, sans, monospace }
 enum MathAccent {
     case hat, wideHat, tilde, wideTilde, bar, vector, dot, doubleDot, overline, underline, overbrace, underbrace
@@ -227,7 +227,9 @@ struct MathParser {
             return .symbol(String(c), Self.atomClass(c))
         case .command(let command):
             if let symbol = Self.symbols[command] { return .symbol(symbol.0, symbol.1) }
-            if let value = Self.functions[command] { return .symbol(value, .function) }
+            if Self.functions.contains(command) {
+                return .symbol(command, Self.limitsFunctions.contains(command) ? .limitsFunction : .function)
+            }
             if let spacing = Self.spaces[command] { return .space(spacing) }
             if let alphabet = Self.alphabets[command] { return .alphabet(alphabet, argument()) }
             if let accent = Self.accents[command] { return .accent(accent, argument()) }
@@ -286,7 +288,7 @@ struct MathParser {
             case "operatorname":
                 let limits = cursor < tokens.count && tokens[cursor] == .character("*")
                 if limits { cursor += 1 }
-                return .scripts(.symbol(rawGroup(), .function), lower: nil, upper: nil, limits: limits)
+                return .symbol(rawGroup(), limits ? .limitsFunction : .function)
             case "color", "textcolor":
                 let name = rawGroup()
                 let color = Self.color(name)
@@ -407,13 +409,16 @@ struct MathParser {
             "orange": 0xFFA5_00FF, "purple": 0x8000_80FF
         ][name.lowercased()]
     }
-    private static let functions = Dictionary(
-        uniqueKeysWithValues: [
-            "sin", "cos", "tan", "cot", "sec", "csc", "sinh", "cosh", "tanh", "arcsin", "arccos", "arctan", "log", "ln",
-            "exp", "lim", "limsup", "liminf", "max", "min", "sup", "inf", "det", "dim", "gcd", "Pr", "ker", "arg",
-            "deg", "hom", "lg", "coth", "sech", "csch", "arccot", "arcsec", "arccsc", "argmin", "argmax",
-            "lcm", "sgn", "rank", "tr", "erf", "erfc", "injlim", "projlim"
-        ].map { ($0, $0) })
+    private static let functions: Set<String> = [
+        "sin", "cos", "tan", "cot", "sec", "csc", "sinh", "cosh", "tanh", "arcsin", "arccos", "arctan", "log", "ln",
+        "exp", "lim", "limsup", "liminf", "max", "min", "sup", "inf", "det", "dim", "gcd", "Pr", "ker", "arg",
+        "deg", "hom", "lg", "coth", "sech", "csch", "arccot", "arcsec", "arccsc", "argmin", "argmax",
+        "lcm", "sgn", "rank", "tr", "erf", "erfc", "injlim", "projlim"
+    ]
+    private static let limitsFunctions: Set<String> = [
+        "lim", "limsup", "liminf", "max", "min", "sup", "inf", "det", "gcd", "Pr",
+        "argmin", "argmax", "injlim", "projlim"
+    ]
     private static let declarations: [String: MathAlphabet] = [
         "rm": .upright, "bf": .bold, "it": .italic, "cal": .script, "sf": .sans, "tt": .monospace
     ]
