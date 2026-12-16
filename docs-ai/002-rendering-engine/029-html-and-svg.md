@@ -50,7 +50,8 @@ paragraph engine excludes both kinds of script runs from dictionary hyphenation.
 
 `SVGImageDecoder.swift` rasterizes with SwiftDraw 0.30.0 after ImageIO fails.
 The decoder checks the scaled bounds before allocating the bitmap. The app
-bundles SwiftDraw's zlib notice.
+bundles SwiftDraw's zlib notice. [035](035-native-svg-text.md) later upgraded
+SwiftDraw to 0.31.0.
 
 ## Validation
 

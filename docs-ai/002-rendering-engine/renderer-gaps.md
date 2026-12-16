@@ -52,14 +52,6 @@ that fixes it; add one when a limitation is found and not fixed.
   source data to 20 MiB and the intrinsic 3× canvas to 8,192 pixels per axis
   and 40 million pixels total. PDF embeds the intrinsic raster. See
   [reader SVG sizing](030-reader-svg-raster-size.md).
-- SVG labels: mixed span styles work, but `dx` and `dy` are ignored.
-  `baseline-shift` supports only `sub`, set on the span itself rather than in a
-  stylesheet. Per-character position lists and font-relative positions such as
-  `2em` fall back to SwiftDraw's plain text path, which can silently drop spans.
-  If one follows an already positioned span, the label's parts can overlap. A
-  span with only `y` may restart at the label's earlier `x`. Splitting a label
-  at a positioned span moves its `id` to a group, so `text#id` CSS rules no
-  longer match. See [technical notes](034-technical-notes.md).
 - Reader images: layout inspects source dimensions throughout the document.
   The iOS reader decodes visible images asynchronously, including cells in
   horizontally scrollable tables, and paints placeholders while pixels load.

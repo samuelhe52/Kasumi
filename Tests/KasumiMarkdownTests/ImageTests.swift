@@ -262,12 +262,13 @@ fileprivate func svgInk(_ image: CGImage, channel: Int, scale: CGFloat) throws -
     return bounds.applying(CGAffineTransform(scaleX: 1 / scale, y: 1 / scale))
 }
 
-@Test func svgNestedSubscriptsShareAnAnchorWithSurroundingText() async throws {
+@Test func svgNestedScriptsShareAnAnchorWithSurroundingText() async throws {
     let data = Data(
         """
         <svg xmlns="http://www.w3.org/2000/svg" width="160" height="60">
+          <style>.power { baseline-shift: super; fill: #00ff00; }</style>
           <g transform="translate(12,5)" font-family="Menlo,monospace" font-size="20" text-anchor="middle" fill="#ff0000">
-            <text x="64" y="27">H<tspan fill="#0000ff" font-size="12" baseline-shift="sub"><tspan>HH</tspan></tspan>H</text>
+            <text x="64" y="27">H<tspan font-size="12" fill="blue" baseline-shift="sub"><tspan>H</tspan></tspan><tspan font-size="12" class="power">H</tspan>H</text>
           </g>
         </svg>
         """.utf8)
@@ -278,11 +279,15 @@ fileprivate func svgInk(_ image: CGImage, channel: Int, scale: CGFloat) throws -
     for (image, scale) in [(reader, CGFloat(2)), (intrinsic.bitmap, CGFloat(3))] {
         let base = try svgInk(image, channel: 0, scale: scale)
         let subscriptInk = try svgInk(image, channel: 2, scale: scale)
+        let superscriptInk = try svgInk(image, channel: 1, scale: scale)
         #expect(abs(base.midX - 76) < 1.5 && abs(base.maxY - 32) < 1)
         #expect(base.width > 33 && base.width < 40)
-        #expect(abs(subscriptInk.midX - base.midX) < 1.5)
-        #expect(subscriptInk.width > 10 && subscriptInk.height < base.height * 0.75)
-        #expect(subscriptInk.maxY > base.maxY + 2)
+        #expect(subscriptInk.maxX < superscriptInk.minX)
+        #expect(abs(subscriptInk.union(superscriptInk).midX - base.midX) < 1.5)
+        // Menlo's OS/2 script offsets are 286 and 983 units at 2048 units per em.
+        #expect(abs(subscriptInk.maxY - base.maxY - 1.68) < 0.75)
+        #expect(abs(superscriptInk.maxY - base.maxY + 5.76) < 0.75)
+        #expect(max(subscriptInk.height, superscriptInk.height) < base.height * 0.75)
     }
 }
 
@@ -310,6 +315,40 @@ fileprivate func svgInk(_ image: CGImage, channel: Int, scale: CGFloat) throws -
     let image = try #require(DocumentImageStore.decode(data))
     let letter = try svgInk(image.bitmap, channel: 0, scale: 3)
     #expect(abs(letter.minX - 41) < 2 && abs(letter.maxY - 40) < 1)
+}
+
+@Test func svgPositionedSpansKeepTheTextSelectorAndCurrentPen() throws {
+    let data = Data(
+        """
+        <svg xmlns="http://www.w3.org/2000/svg" width="160" height="90">
+          <style>text#caption { font-family: Menlo; font-size: 20px; fill: red; }</style>
+          <text id="caption" x="10" y="20">HH<tspan y="45" fill="blue">H</tspan><tspan dx="20" dy="25" fill="#00ff00">H</tspan></text>
+        </svg>
+        """.utf8)
+    let image = try #require(DocumentImageStore.decode(data))
+    let first = try svgInk(image.bitmap, channel: 0, scale: 3)
+    let moved = try svgInk(image.bitmap, channel: 2, scale: 3)
+    let offset = try svgInk(image.bitmap, channel: 1, scale: 3)
+    #expect(abs(first.minX - 11) < 2 && abs(first.maxY - 20) < 1)
+    // At 20px Menlo advances by about 12 per H. Changing y keeps both advances.
+    #expect(abs(moved.minX - 35) < 2 && abs(moved.maxY - 45) < 1)
+    #expect(abs(offset.minX - 67) < 2 && abs(offset.maxY - 70) < 1)
+}
+
+@Test func svgFontRelativePositionListAfterAnAbsoluteSpanKeepsEveryRun() throws {
+    let data = Data(
+        """
+        <svg xmlns="http://www.w3.org/2000/svg" width="180" height="90">
+          <text font-family="Menlo" font-size="20" x="10" y="20" fill="red">H<tspan x="50" y="45" fill="blue">H</tspan><tspan x="5em 7em" y="70" fill="#00ff00">HH</tspan></text>
+        </svg>
+        """.utf8)
+    let image = try #require(DocumentImageStore.decode(data))
+    let first = try svgInk(image.bitmap, channel: 0, scale: 3)
+    let middle = try svgInk(image.bitmap, channel: 2, scale: 3)
+    let last = try svgInk(image.bitmap, channel: 1, scale: 3)
+    #expect(abs(first.minX - 11) < 2 && abs(first.maxY - 20) < 1)
+    #expect(abs(middle.minX - 51) < 2 && abs(middle.maxY - 45) < 1)
+    #expect(abs(last.minX - 101) < 2 && abs(last.maxX - 151) < 2 && abs(last.maxY - 70) < 1)
 }
 
 @Test func svgUseIncludesEveryPositionedChunkOfTheLabel() throws {
