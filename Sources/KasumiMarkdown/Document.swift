@@ -40,6 +40,7 @@ struct DocumentBlock: Identifiable, Sendable {
     var prefix = ""
     /// Index of the innermost container in ParsedDocument.containers.
     var containerID: Int? = nil
+    var quoteDepth = 0
     var language: String?
     var syntaxTokens: [CodeSyntax.Token] = []
     var codeSource: String?
@@ -100,7 +101,7 @@ enum DocumentParser {
         var itemLine = 1
         var itemLineStart = bytes.startIndex
         func sourceIndent(for item: ListItem) -> Int {
-            guard hasDisplayMath, let start = item.range?.lowerBound else { return 0 }
+            guard extensions.hasMultilineMath, let start = item.range?.lowerBound else { return 0 }
             while itemLine < start.line {
                 guard let newline = bytes[itemLineStart...].firstIndex(where: { $0 == 10 || $0 == 13 }) else { return 0 }
                 itemLineStart = bytes.index(after: newline)
@@ -156,8 +157,19 @@ enum DocumentParser {
                 id: blocks.count, kind: kind, runs: runs, alignment: alignment, level: level, prefix: prefix,
                 containerID: containerID, language: language)
             if let r = node.range {
-                block.sourceLines = r.lowerBound.line...r.upperBound.line
-                block.footnoteLabel = extensions.definitionLabelsByLine[r.lowerBound.line]
+                let first = extensions.sourceLine(r.lowerBound.line)
+                let last = extensions.sourceLine(r.upperBound.line + 1) - 1
+                block.sourceLines = first...last
+                block.footnoteLabel = extensions.definitionLabelsByLine[first]
+            }
+            if extensions.hasMultilineMath, let containerID {
+                for index in runs.indices where kind == .math || runs[index].traits.contains(.math) {
+                    let source = runs[index].text
+                    if let firstBreak = source.firstIndex(where: \.isNewline) {
+                        block.runs[index].text = mathSource(
+                            source, firstBreak: firstBreak, in: containers, at: containerID)
+                    }
+                }
             }
             blocks.append(block)
         }
@@ -178,6 +190,14 @@ enum DocumentParser {
             }
             switch node {
             case let heading as Heading:
+                if hasDisplayMath, let math = extensions.math[heading.plainText], math.display {
+                    guard !htmlContext.isHidden else { return }
+                    append(
+                        node, kind: .math, runs: [InlineRun(math.text)], level: listDepth, prefix: prefix,
+                        alignment: htmlContext.alignment)
+                    blocks[blocks.count - 1].quoteDepth = quoteDepth
+                    return
+                }
                 let beganHidden = htmlContext.isHidden
                 let (runs, alignment) = blockRuns(heading)
                 if !beganHidden || !runs.isEmpty {
@@ -186,13 +206,7 @@ enum DocumentParser {
             case let paragraph as Paragraph:
                 let (runs, alignment) = blockRuns(paragraph)
                 guard !runs.isEmpty else { return }
-                let math =
-                    hasDisplayMath
-                    ? extensions.math[paragraph.plainText.trimmingCharacters(in: .whitespacesAndNewlines)] : nil
-                if let math, math.display {
-                    append(node, kind: .math, runs: [InlineRun(math.text)])
-                    blocks[blocks.count - 1].sourceLines = math.sourceLines
-                } else if runs.count == 1, runs[0].traits.contains(.image) {
+                if runs.count == 1, runs[0].traits.contains(.image) {
                     append(node, kind: .image, runs: runs, alignment: alignment)
                     blocks[blocks.count - 1].destination = runs[0].imageSource
                 } else {
@@ -221,8 +235,11 @@ enum DocumentParser {
                 blocks[blocks.count - 1].alignments = table.columnAlignments.map { String(describing: $0) }
             case is BlockQuote:
                 withContainer(.quote) {
+                    let first = blocks.count
                     for child in node.children {
-                        walk(child, quoteDepth: quoteDepth + 1, listDepth: listDepth, prefix: prefix)
+                        walk(
+                            child, quoteDepth: quoteDepth + 1, listDepth: listDepth,
+                            prefix: blocks.count == first ? prefix : "")
                     }
                 }
             case let list as OrderedList:
@@ -241,7 +258,10 @@ enum DocumentParser {
                 }
             case let item as ListItem:
                 var marker = prefix
-                if let check = item.checkbox { marker = check == .checked ? "☑" : "☐" }
+                let task =
+                    !extensions.displayTasks.isEmpty && item.child(at: 0) is Heading
+                    ? item.range.flatMap { extensions.displayTasks[$0.lowerBound.line] } : nil
+                if let check = item.checkbox ?? task { marker = check == .checked ? "☑" : "☐" }
                 withContainer(.item(marker: marker, sourceIndent: sourceIndent(for: item))) {
                     for (index, child) in item.children.enumerated() {
                         walk(child, quoteDepth: quoteDepth, listDepth: listDepth, prefix: index == 0 ? marker : "")
@@ -254,7 +274,8 @@ enum DocumentParser {
                         node, kind: body && quoteDepth > 0 ? .quote : part.kind, runs: part.runs,
                         level: body ? max(quoteDepth, listDepth) : part.level,
                         prefix: body ? prefix : "", alignment: part.alignment)
-                    if let firstLine = node.range?.lowerBound.line {
+                    if let line = node.range?.lowerBound.line {
+                        let firstLine = extensions.sourceLine(line)
                         blocks[blocks.count - 1].sourceLines =
                             (firstLine + part.lines.lowerBound)...(firstLine + part.lines.upperBound)
                     }
@@ -267,6 +288,84 @@ enum DocumentParser {
         extensions.resolveFootnotes(in: &blocks)
         return ParsedDocument(
             blocks: blocks, containers: containers, baseURL: baseURL, declaredLanguage: frontMatter.language)
+    }
+
+    // The TeX between delimiters still contains the source's list and quote
+    // prefixes. Remove those once, before typesetting, copying or exporting.
+    private static func mathSource(
+        _ value: String, firstBreak: String.Index, in containers: [DocumentBlock.Container], at container: Int
+    ) -> String {
+        var path = [container]
+        var parent = containers[container].parent
+        while let id = parent {
+            path.append(id)
+            parent = containers[id].parent
+        }
+        var result = String(value[...firstBreak])
+        var remaining = value[value.index(after: firstBreak)...]
+        while !remaining.isEmpty {
+            let end = remaining.firstIndex(where: \.isNewline) ?? remaining.endIndex
+            let (line, spaces) = removingMathSourcePrefix(from: remaining[..<end], containers: containers, path: path)
+            if end == remaining.endIndex, line.allSatisfy({ $0 == " " || $0 == "\t" }) { break }
+            if spaces > 0 { result += String(repeating: " ", count: spaces) }
+            result += line
+            if end == remaining.endIndex { break }
+            result.append(remaining[end])
+            remaining = remaining[remaining.index(after: end)...]
+        }
+        return result
+    }
+
+    private static func removingMathSourcePrefix(
+        from source: Substring, containers: [DocumentBlock.Container], path: [Int]
+    ) -> (Substring, Int) {
+        var line = source
+        var column = 0
+        // A tab can span both structural indentation and the start of the TeX.
+        var leadingSpaces = 0
+        for id in path.reversed() {
+            switch containers[id].kind {
+            case .quote:
+                guard leadingSpaces <= 3 else { return (line, leadingSpaces) }
+                let indent = line.prefix(3 - leadingSpaces).prefix(while: { $0 == " " })
+                let marker = line[indent.endIndex...]
+                guard marker.first == ">" else { return (line, leadingSpaces) }
+                line = marker.dropFirst()
+                column += leadingSpaces + indent.count + 1
+                leadingSpaces = 0
+                if line.first == " " {
+                    line = line.dropFirst()
+                    column += 1
+                } else if line.first == "\t" {
+                    line = line.dropFirst()
+                    leadingSpaces = 3 - column % 4
+                    column += 1
+                }
+            case .list:
+                break
+            case .item(_, let sourceIndent):
+                let endColumn = column + sourceIndent
+                var nextColumn = column + leadingSpaces
+                var index = line.startIndex
+                while nextColumn < endColumn, index < line.endIndex {
+                    if line[index] == " " {
+                        nextColumn += 1
+                    } else if line[index] == "\t" {
+                        nextColumn += 4 - nextColumn % 4
+                    } else {
+                        break
+                    }
+                    line.formIndex(after: &index)
+                }
+                if nextColumn < endColumn {
+                    return index == line.endIndex ? (line[index...], 0) : (line, leadingSpaces)
+                }
+                line = line[index...]
+                column = endColumn
+                leadingSpaces = nextColumn - endColumn
+            }
+        }
+        return (line, leadingSpaces)
     }
 
     private static func inlineChildren(

@@ -46,9 +46,36 @@ import Testing
             DocumentExport.plainText(MarkdownDocument(markdown: source)) == "1. One\n2.\n3. Three\n\n> • a\n> •\n> • b")
     }
 
-    @Test func stripsSourcePrefixesFromDisplayMathInsideParagraphs() {
-        let source = "> Intro\n> $$\n> x\n> $$"
-        #expect(DocumentExport.plainText(MarkdownDocument(markdown: source)) == "> Intro\n> x")
+    @Test func separatesDisplayMathFromAdjacentProseWithoutRepeatingMarkers() {
+        let source = #"""
+            > Intro
+            > $$
+            > x
+            > $$
+            > next
+
+            9. One
+               \[a\]
+               two
+            1. $$b$$
+            1. Three with $$inline$$ math
+            """#
+        #expect(
+            DocumentExport.plainText(MarkdownDocument(markdown: source)) == """
+                > Intro
+                >
+                > x
+                >
+                > next
+
+                9. One
+
+                   a
+
+                   two
+                10. b
+                11. Three with inline math
+                """)
     }
 
     @Test func numbersFootnoteReferencesAndIndentsDefinitionContinuations() {
@@ -119,8 +146,8 @@ import Testing
     }
 
     @Test func stripsListIndentationWithoutLosingMathIndentation() {
-        let source = "  - $$\n      x\n    $$\n\n* $$\n\ty\n\t$$"
-        #expect(DocumentExport.plainText(MarkdownDocument(markdown: source)) == "•   x\n\n•   y")
+        let source = "  $$  \n  z\n  $$\n\n  - $$\n      x\n    $$\n\n* $$\n\ty\n\t$$"
+        #expect(DocumentExport.plainText(MarkdownDocument(markdown: source)) == "  z\n\n•   x\n\n•   y")
     }
 
     @Test func retainsListStartsTasksAndParagraphSeparation() {

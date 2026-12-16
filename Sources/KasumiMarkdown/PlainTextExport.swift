@@ -146,21 +146,7 @@ private struct PlainTextOutput {
     }
 
     mutating func appendRuns(_ runs: [InlineRun]) {
-        var wroteText = false
-        for run in runs {
-            if run.traits.contains(.math), run.text.contains(where: \.isNewline) {
-                // Display math inside a paragraph keeps its raw source lines,
-                // so it needs the same prefix stripping as a math block.
-                if wroteText {
-                    trimTrailingSpaces()
-                    append("\n")
-                }
-                appendMath(run.text)
-            } else {
-                append(run.footnoteDisplay.map { "[\($0)]" } ?? run.text)
-            }
-            wroteText = wroteText || !run.text.isEmpty
-        }
+        for run in runs { append(run.footnoteDisplay.map { "[\($0)]" } ?? run.text) }
     }
 
     mutating func trimTrailingSpaces() {
@@ -189,83 +175,13 @@ private struct PlainTextOutput {
     }
 
     mutating func appendMath(_ value: String) {
-        var remaining = value[...]
-        var startsAfterNewline = remaining.first?.isNewline == true
-        if startsAfterNewline { remaining = remaining.dropFirst() }
-        if path.isEmpty {
-            if remaining.last?.isNewline == true { remaining = remaining.dropLast() }
-            append(remaining)
-            return
+        var source = value[...]
+        let first = source.drop(while: { $0 == " " || $0 == "\t" })
+        if first.first?.isNewline == true { source = first.dropFirst() }
+        if let last = source.lastIndex(where: { $0 != " " && $0 != "\t" }), source[last].isNewline {
+            source = source[..<last]
         }
-
-        // The preprocessor captures raw source between the delimiters. Strip
-        // container syntax only on lines that still carry their source prefix.
-        var precedingBreak: Substring?
-        while true {
-            let end = remaining.firstIndex(where: \.isNewline) ?? remaining.endIndex
-            let rawLine = remaining[..<end]
-            let (line, leadingSpaces) = startsAfterNewline ? removingMathSourcePrefix(from: rawLine) : (rawLine, 0)
-            // A final whitespace-only line belongs to the closing delimiter.
-            if end == remaining.endIndex, startsAfterNewline, line.allSatisfy({ $0 == " " || $0 == "\t" }) { return }
-            if let precedingBreak { append(precedingBreak) }
-            if leadingSpaces > 0 { append(String(repeating: " ", count: leadingSpaces)) }
-            append(line)
-            if end == remaining.endIndex { return }
-            let next = remaining.index(after: end)
-            precedingBreak = remaining[end..<next]
-            remaining = remaining[next...]
-            startsAfterNewline = true
-        }
-    }
-
-    private func removingMathSourcePrefix(from source: Substring) -> (Substring, Int) {
-        var line = source
-        var column = 0
-        // A tab can span both structural indentation and the start of the TeX.
-        var leadingSpaces = 0
-        for id in path {
-            switch containers[id].kind {
-            case .quote:
-                guard leadingSpaces <= 3 else { return (line, leadingSpaces) }
-                let indent = line.prefix(3 - leadingSpaces).prefix(while: { $0 == " " })
-                let marker = line[indent.endIndex...]
-                guard marker.first == ">" else { return (line, leadingSpaces) }
-                line = marker.dropFirst()
-                column += leadingSpaces + indent.count + 1
-                leadingSpaces = 0
-                if line.first == " " {
-                    line = line.dropFirst()
-                    column += 1
-                } else if line.first == "\t" {
-                    line = line.dropFirst()
-                    leadingSpaces = 3 - column % 4
-                    column += 1
-                }
-            case .list:
-                break
-            case .item(_, let sourceIndent):
-                let endColumn = column + sourceIndent
-                var nextColumn = column + leadingSpaces
-                var index = line.startIndex
-                while nextColumn < endColumn, index < line.endIndex {
-                    if line[index] == " " {
-                        nextColumn += 1
-                    } else if line[index] == "\t" {
-                        nextColumn += 4 - nextColumn % 4
-                    } else {
-                        break
-                    }
-                    line.formIndex(after: &index)
-                }
-                if nextColumn < endColumn {
-                    return index == line.endIndex ? (line[index...], 0) : (line, leadingSpaces)
-                }
-                line = line[index...]
-                column = endColumn
-                leadingSpaces = nextColumn - endColumn
-            }
-        }
-        return (line, leadingSpaces)
+        append(source)
     }
 
     mutating func append(_ value: some StringProtocol) {

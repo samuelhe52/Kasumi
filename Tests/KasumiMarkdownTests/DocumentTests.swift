@@ -34,6 +34,151 @@ import Testing
     #expect(parsed.blocks[1].text.contains("\\frac{1}{2}\\,dx"))
 }
 
+@Test func displayMathInterruptsProseWithoutChangingSourceLines() {
+    let source = #"""
+        **First** $i$
+        continued
+        $$
+        x_i
+        $$
+        \[y_j\]
+        [Next](https://example.org)
+        $$z$$
+        \[
+        w
+        \]
+        *Last*
+        # End
+        """#
+    for keepBreaks in [false, true] {
+        let parsed = DocumentParser.parse(source, keepLineBreaks: keepBreaks)
+        #expect(parsed.blocks.map(\.kind) == [.paragraph, .math, .math, .paragraph, .math, .math, .paragraph, .heading])
+        #expect(
+            parsed.blocks.map(\.text) == [
+                keepBreaks ? "First i\ncontinued" : "First i continued", "\nx_i\n", "y_j", "Next", "z", "\nw\n",
+                "Last", "End",
+            ])
+        #expect(parsed.blocks.map(\.sourceLines) == [1...2, 3...5, 6...6, 7...7, 8...8, 9...11, 12...12, 13...13])
+        #expect(parsed.headings.map(\.text) == ["End"])
+        let runs = parsed.blocks.flatMap(\.runs)
+        #expect(runs.first?.traits == [.strong])
+        #expect(runs.first { $0.text == "Next" }?.destination == "https://example.org")
+        #expect(runs.first { $0.text == "Last" }?.traits == [.emphasis])
+    }
+}
+
+@Test func displayMathPreservesListMarkersAndSemanticTeX() throws {
+    let source = #"""
+        9. Start
+           \[
+           x_i
+           \]
+           more
+        1. $$y$$
+           done
+        1. End
+
+        > - [x] \[z\]
+        >   $$
+        >     a
+        >   $$
+        >   next
+        """#
+    let parsed = DocumentParser.parse(source)
+    #expect(parsed.blocks.map(\.text) == ["Start", "\nx_i\n", "more", "y", "done", "End", "z", "\n  a\n", "next"])
+    #expect(parsed.blocks.map(\.prefix) == ["9.", "", "", "10.", "", "11.", "☑", "", ""])
+    #expect(parsed.blocks.filter { $0.kind == .math }.map(\.sourceLines) == [2...4, 6...6, 10...10, 11...13])
+    let page = DocumentTypesetter.layout(parsed, width: 400, style: Typography())
+    #expect(page.textMap.string.contains("10.\ny\ndone\n11."))
+    #expect(page.textMap.string.contains("☑\nz\n\n  a\n\nnext"))
+    let match = try #require(page.textMap.matches("x_i").first)
+    #expect(page.textMap.substring(in: match) == "\nx_i\n")
+}
+
+@Test func displayMathKeepsLazyOrderedListContinuations() {
+    let source = #"""
+        1. First
+          \[
+          x
+          \]
+
+        1. Second
+          $$y$$
+        1. Third
+        """#
+    let blocks = DocumentParser.parse(source).blocks
+    #expect(blocks.map(\.prefix) == ["1.", "", "2.", "", "3."])
+    #expect(blocks.filter { $0.kind == .math }.map(\.level) == [1, 1])
+}
+
+@Test func displayMathPreservesLazyContainerBoundaries() {
+    let source = "> first\n$$x$$\n> second\n\n- $$x$$\ncontinued\n\n- > first\n  > \\[y\\]\nlast"
+    let blocks = DocumentParser.parse(source).blocks
+    #expect(blocks.map(\.text) == ["first", "x", "second", "x", "continued", "first", "y", "last"])
+    for group in [blocks.prefix(3), blocks.dropFirst(3).prefix(2), blocks.suffix(3)] {
+        #expect(group.first?.containerID != nil)
+        #expect(Set(group.map(\.containerID)).count == 1)
+    }
+    #expect(blocks.filter { $0.kind == .math }.map(\.quoteDepth) == [1, 0, 1])
+    #expect(blocks.last?.kind == .quote)
+}
+
+@Test func displayMathKeepsNumberedProseAndSingleQuoteMarkers() {
+    let source = "- $$x$$\n  2. Version two\n  7. Version seven\n\n- > $$x$$\n  > $$y$$"
+    let blocks = DocumentParser.parse(source).blocks
+    #expect(blocks.map(\.text) == ["x", "2. Version two 7. Version seven", "x", "y"])
+    #expect(blocks.compactMap { $0.prefix.isEmpty ? nil : $0.prefix } == ["•", "•"])
+
+    let ordered = DocumentParser.parse("$$x$$\n\n2. Second\n7. Third")
+    #expect(ordered.blocks.map(\.prefix) == ["", "2.", "3."])
+}
+
+@Test func displayMathDoesNotPromoteLiteralQuoteCharacters() {
+    let parsed = DocumentParser.parse("before\n    > $$x$$\nafter")
+    #expect(parsed.blocks.map(\.text) == ["before > x after"])
+    #expect(parsed.blocks.first?.runs.contains { $0.traits.contains(.math) } == true)
+}
+
+@Test func mathMayContainMarkdownLikeTextButCannotStartInsideCode() {
+    let source = #"""
+        $x<y>z$ and \(a<b>c\) and `$x<y>z$`
+        $$
+        a<b>c
+        $$
+        \[x<y>z\]
+        """#
+    let blocks = DocumentParser.parse(source).blocks
+    let runs = blocks.first?.runs ?? []
+    #expect(runs.filter { $0.traits.contains(.math) }.map(\.text) == ["x<y>z", "a<b>c"])
+    #expect(runs.contains { $0.traits.contains(.code) && $0.text == "$x<y>z$" })
+    #expect(blocks.filter { $0.kind == .math }.map(\.text) == ["\na<b>c\n", "x<y>z"])
+}
+
+@Test func displayDelimitersRespectInlineAndLiteralContexts() {
+    let source = #"""
+        *Before $$inline$$ after* and \[brackets\]
+        \[literal\] at the start
+        `$$code$$` and `\[also code\]`
+        $$block$$
+        ```tex
+        $$
+        x
+        $$
+        \[y\]
+        ```
+
+            $$indented$$
+        """#
+    let parsed = DocumentParser.parse(source)
+    #expect(parsed.blocks.map(\.kind) == [.paragraph, .math, .code, .code])
+    let runs = parsed.blocks.first?.runs ?? []
+    #expect(runs.filter { $0.traits.contains(.math) } == [InlineRun("inline", traits: [.math, .emphasis])])
+    #expect(
+        parsed.blocks.first?.text ==
+            #"Before inline after and [brackets] [literal] at the start $$code$$ and \[also code\]"#)
+    #expect(parsed.blocks.last?.text == "$$indented$$")
+}
+
 @Test func inlineMarkerScanningPreservesTextAndTraits() throws {
     let extensions = MarkdownExtensions(source: "$x+y$")
     let marker = try #require(extensions.math.keys.first)

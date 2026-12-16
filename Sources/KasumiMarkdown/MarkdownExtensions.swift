@@ -5,9 +5,76 @@ import Markdown
 /// Uses source ranges to protect literal code and HTML before placeholder insertion.
 private struct ExtensionExclusions: MarkupWalker {
     let lineStarts: [Int]
-    let sourceLength: Int
+    let source: [UInt8]
     var ranges: [Range<Int>] = []
     var scriptRanges: [Range<Int>] = []
+    var containerStarts: Set<Int> = []
+    var tasks: [Int: (start: Int, checkbox: Checkbox)] = [:]
+    var continuations: [Int: (content: Int, prefix: [UInt8])] = [:]
+    var paragraphContinuations = IndexSet()
+
+    mutating func visitListItem(_ item: ListItem) {
+        if let first = item.child(at: 0) as? Paragraph, let start = offsets(first.range)?.lowerBound {
+            // cmark can leave a checkbox inside a nested quote as paragraph text.
+            var marker = start
+            if item.checkbox != nil {
+                while marker > 0, source[marker - 1] == 32 || source[marker - 1] == 9 { marker -= 1 }
+                marker -= 3
+            }
+            if marker >= 0, marker + 3 < source.count, source[marker] == 91, source[marker + 2] == 93,
+                [32, 88, 120].contains(source[marker + 1]), source[marker + 3] == 32 || source[marker + 3] == 9
+            {
+                var content = marker + 4
+                while content < source.count, source[content] == 32 || source[content] == 9 { content += 1 }
+                if content < source.count, source[content] == 36 || source[content] == 92 {
+                    containerStarts.insert(content)
+                    tasks[content] = (marker, source[marker + 1] == 32 ? .unchecked : .checked)
+                }
+            }
+        }
+        descendInto(item)
+    }
+
+    mutating func visitParagraph(_ paragraph: Paragraph) {
+        defer { descendInto(paragraph) }
+        guard let range = paragraph.range else { return }
+        if range.lowerBound.line < range.upperBound.line {
+            paragraphContinuations.insert(integersIn: (range.lowerBound.line + 1)...range.upperBound.line)
+        }
+        guard paragraph.parent is ListItem || paragraph.parent is BlockQuote,
+            let start = byteOffset(range.lowerBound), start < source.count
+        else { return }
+        if source[start] == 36 || source[start] == 92 { containerStarts.insert(start) }
+        guard range.lowerBound.line < range.upperBound.line else { return }
+
+        // Only the original paragraph knows which lazy lines belong to its
+        // containers. Make their prefixes explicit when a display interrupts it.
+        let first = lineStarts[range.lowerBound.line - 1]
+        var end = start
+        if let item = paragraph.parent as? ListItem, item.checkbox != nil,
+            item.range?.lowerBound.line == range.lowerBound.line
+        {
+            while end > first, source[end - 1] == 32 || source[end - 1] == 9 { end -= 1 }
+            end = max(first, end - 3)
+        }
+        let prefix = source[first..<end].map { $0 == 62 || $0 == 9 ? $0 : UInt8(32) }
+        let quotes = prefix.count { $0 == 62 }
+        for line in range.lowerBound.line..<min(range.upperBound.line, lineStarts.count) {
+            let lineStart = lineStarts[line]
+            var pos = lineStart
+            var markers = 0
+            while pos < source.count {
+                if source[pos] == 62, markers < quotes { markers += 1 }
+                else if source[pos] != 32 && source[pos] != 9 { break }
+                pos += 1
+            }
+            guard pos < source.count else { continue }
+            if source[pos] == 36 || source[pos] == 92 { containerStarts.insert(pos) }
+            if markers < quotes || pos - lineStart < prefix.count {
+                continuations[lineStart] = (pos, prefix)
+            }
+        }
+    }
 
     mutating func defaultVisit(_ markup: any Markup) {
         if markup.childCount > 0 { descendInto(markup) }
@@ -43,7 +110,7 @@ private struct ExtensionExclusions: MarkupWalker {
 
     private func byteOffset(_ location: SourceLocation) -> Int? {
         guard location.line > 0, location.line <= lineStarts.count, location.column > 0 else { return nil }
-        return min(sourceLength, lineStarts[location.line - 1] + location.column - 1)
+        return min(source.count, lineStarts[location.line - 1] + location.column - 1)
     }
 }
 
@@ -60,6 +127,21 @@ struct MarkdownExtensions {
     let mathPrefix: String
     let definitionLabelsByLine: [Int: String]
     let definitionOrder: [String]
+    private let lineOffsets: [(line: Int, offset: Int)]
+    var hasMultilineMath: Bool { !lineOffsets.isEmpty }
+    let displayTasks: [Int: Checkbox]
+
+    /// A multiline expression occupies just one line in the Markdown parser.
+    func sourceLine(_ line: Int) -> Int {
+        var low = 0
+        var high = lineOffsets.count
+        while low < high {
+            let mid = (low + high) / 2
+            if lineOffsets[mid].line < line { low = mid + 1 } else { high = mid }
+        }
+        return low == 0 ? line : line + lineOffsets[low - 1].offset
+    }
+
     private static let defaultMathPrefix = "\u{E000}kasumi.math."
     private static let defaultInlinePattern = inlinePattern(prefix: defaultMathPrefix)
     private static let footnoteDefinition = try! NSRegularExpression(pattern: #"^ {0,3}\[\^([^\]]+)\]:[ \t]*(.*)$"#)
@@ -180,6 +262,8 @@ struct MarkdownExtensions {
             mathPrefix = prefix
             definitionLabelsByLine = [:]
             definitionOrder = []
+            lineOffsets = []
+            displayTasks = [:]
             return
         }
         let initial = Markdown.Document(parsing: source)
@@ -221,8 +305,12 @@ struct MarkdownExtensions {
         let prepared = hasFootnotes ? lines.joined(separator: "\n") : source
         let bytes = Array(prepared.utf8)
         var lineStarts = [0]
-        for (index, byte) in bytes.enumerated() where byte == 10 { lineStarts.append(index + 1) }
-        var exclusions = ExtensionExclusions(lineStarts: lineStarts, sourceLength: bytes.count)
+        for (index, byte) in bytes.enumerated() {
+            if byte == 10 || (byte == 13 && (index + 1 == bytes.count || bytes[index + 1] != 10)) {
+                lineStarts.append(index + 1)
+            }
+        }
+        var exclusions = ExtensionExclusions(lineStarts: lineStarts, source: bytes)
         exclusions.visit(labels.isEmpty ? initial : Markdown.Document(parsing: prepared))
         var excluded = exclusions.ranges
         excluded.sort { $0.lowerBound < $1.lowerBound }
@@ -239,22 +327,67 @@ struct MarkdownExtensions {
         var copied = 0
         var exclusion = 0
         var scriptExclusion = 0
-        func insertMarker(endingAt finish: Int, lineBreaks: Int = 0) -> String {
+        var offsets: [(line: Int, offset: Int)] = []
+        var tasks: [Int: Checkbox] = [:]
+        func completePrefix(at start: Int) {
+            guard start >= copied, let continuation = exclusions.continuations[start] else { return }
+            output.append(contentsOf: bytes[copied..<start])
+            output.append(contentsOf: continuation.prefix)
+            copied = continuation.content
+        }
+        func preserveFollowingProse(at line: Int) {
+            guard line <= lineStarts.count, exclusions.paragraphContinuations.contains(line) else { return }
+            let start = lineStarts[line - 1]
+            completePrefix(at: start)
+            // An ordered marker other than 1 cannot interrupt a paragraph.
+            // After a heading the same bytes would start a list and renumber
+            // later lines. Escape the punctuation only for original prose.
+            var pos = max(copied, start)
+            while pos < bytes.count, bytes[pos] == 32 || bytes[pos] == 9 || bytes[pos] == 62 { pos += 1 }
+            let digits = pos
+            while pos < bytes.count, (48...57).contains(bytes[pos]) { pos += 1 }
+            guard (1...9).contains(pos - digits), pos < bytes.count, bytes[pos] == 46 || bytes[pos] == 41,
+                pos + 1 == bytes.count || whitespace(bytes[pos + 1])
+            else { return }
+            output.append(contentsOf: bytes[copied..<pos])
+            output.append(92)
+            copied = pos
+        }
+        func insertMarker(endingAt finish: Int, displayLine: Int? = nil) -> String {
             let marker = prefix + String(tokens.count + scriptTokens.count) + "\u{E001}"
-            output.append(contentsOf: bytes[copied..<cursor])
+            var start = cursor
+            if let displayLine, let task = exclusions.tasks[cursor] {
+                // GFM accepts only paragraph text immediately after a checkbox.
+                // Put the block marker in its place and restore the checkbox on the item.
+                start = task.start
+                tasks[displayLine] = task.checkbox
+            }
+            output.append(contentsOf: bytes[copied..<start])
+            // An ATX heading interrupts both adjacent paragraphs, without blank
+            // lines that would close containers or change Markdown list numbering.
+            if displayLine != nil { output.append(contentsOf: "# ".utf8) }
             output.append(contentsOf: marker.utf8)
-            output.append(contentsOf: repeatElement(UInt8(10), count: lineBreaks))
             cursor = finish
             copied = finish
             return marker
         }
         func whitespace(_ byte: UInt8) -> Bool { byte == 32 || byte == 9 || byte == 10 || byte == 13 }
         func lineBreak(_ byte: UInt8) -> Bool { byte == 10 || byte == 13 }
-        // `\[` is also CommonMark's escaped bracket, so display brackets count only
-        // when `\[` opens a line (after up to three spaces) and `\]` closes one.
+        func lineNumber(at offset: Int) -> Int {
+            var lower = 0
+            var upper = lineStarts.count
+            while lower < upper {
+                let middle = lower + (upper - lower) / 2
+                if lineStarts[middle] <= offset { lower = middle + 1 } else { upper = middle }
+            }
+            return lower
+        }
+        // `\[` is also CommonMark's escaped bracket. Only container prefixes
+        // can precede a display; let Markdown identify actual list markers.
         func opensLine(_ index: Int) -> Bool {
+            if exclusions.containerStarts.contains(index) { return true }
             var before = index
-            while before > 0 && bytes[before - 1] == 32 && index - before < 3 { before -= 1 }
+            while before > 0, index - before < 3, bytes[before - 1] == 32 { before -= 1 }
             return before == 0 || lineBreak(bytes[before - 1])
         }
         func closesLine(_ index: Int) -> Bool {
@@ -286,6 +419,8 @@ struct MarkdownExtensions {
                     continue
                 }
             }
+            // Literal ranges protect openers. Inside math, e.g. x<y>z, the
+            // preliminary parser's inline HTML and code are part of the TeX.
             let display: Bool
             let contentStart: Int
             let closing: Int?
@@ -317,7 +452,7 @@ struct MarkdownExtensions {
                     }
                     end += 1
                 }
-                display = delimiter == 2
+                display = delimiter == 2 && opensLine(cursor) && found.map { closesLine($0 + 2) } == true
                 closing = found
                 width = delimiter
             } else if bytes[cursor] == 92, cursor + 1 < bytes.count, bytes[cursor + 1] == 40 || bytes[cursor + 1] == 91,
@@ -335,8 +470,9 @@ struct MarkdownExtensions {
                 while end + 1 < bytes.count {
                     if !display && lineBreak(bytes[end]) { break }
                     if bytes[end] == 92 {
-                        if bytes[end + 1] == close && end > contentStart && (!display || closesLine(end + 2)) {
-                            found = end
+                        if display, bytes[end + 1] == 91, opensLine(end) { break }
+                        if bytes[end + 1] == close {
+                            if end > contentStart && (!display || closesLine(end + 2)) { found = end }
                             break
                         }
                         end += 2
@@ -355,18 +491,16 @@ struct MarkdownExtensions {
                 continue
             }
             let finish = closing + width
-            func lineNumber(at offset: Int) -> Int {
-                var lower = 0
-                var upper = lineStarts.count
-                while lower < upper {
-                    let middle = lower + (upper - lower) / 2
-                    if lineStarts[middle] <= offset { lower = middle + 1 } else { upper = middle }
-                }
-                return lower
-            }
             let lowerLine = lineNumber(at: cursor)
             let upperLine = lineNumber(at: finish)
-            let marker = insertMarker(endingAt: finish, lineBreaks: upperLine - lowerLine)
+            let line = lowerLine - (offsets.last?.offset ?? 0)
+            if display { completePrefix(at: lineStarts[lowerLine - 1]) }
+            let marker = insertMarker(endingAt: finish, displayLine: display ? line : nil)
+            if display {
+                preserveFollowingProse(at: upperLine + 1)
+                cursor = copied
+            }
+            if upperLine > lowerLine { offsets.append((line, upperLine - line)) }
             tokens[marker] = MathSource(
                 text: String(decoding: bytes[contentStart..<closing], as: UTF8.self), display: display,
                 sourceLines: lowerLine...upperLine)
@@ -375,6 +509,8 @@ struct MarkdownExtensions {
         markdown = String(decoding: output, as: UTF8.self)
         math = tokens
         scripts = scriptTokens
+        lineOffsets = offsets
+        displayTasks = tasks
     }
 
     /// Replace math placeholders with their TeX source, leaving every other character literal.

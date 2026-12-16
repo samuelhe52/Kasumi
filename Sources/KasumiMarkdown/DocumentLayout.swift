@@ -106,12 +106,15 @@ enum DocumentTypesetter {
         let quoteStep = markerInset + 3 + style.profileValues.resolved(.quoteBarGap).number!
         // A list shares marker columns across its numbered, bullet and task rows.
         // Include continuation paragraphs and preserve a distinct column per depth.
+        func isListRow(_ block: DocumentBlock) -> Bool {
+            (block.kind == .paragraph || block.kind == .math) && block.level > 0 && block.footnoteLabel == nil
+        }
         var listInsets: [Int: CGFloat] = [:]
         var listSlots: [Int: CGFloat] = [:]
         var listStart = 0
         while listStart < document.blocks.count {
             let start = document.blocks[listStart]
-            guard start.kind == .paragraph && start.level > 0 && start.footnoteLabel == nil else {
+            guard isListRow(start) else {
                 listStart += 1
                 continue
             }
@@ -119,7 +122,7 @@ enum DocumentTypesetter {
             var slots: [Int: CGFloat] = [:]
             while end < document.blocks.count {
                 let block = document.blocks[end]
-                guard block.kind == .paragraph && block.level > 0 && block.footnoteLabel == nil else { break }
+                guard isListRow(block) else { break }
                 let width =
                     block.prefix == "•" || block.prefix == "☐" || block.prefix == "☑"
                     ? max(style.size * 0.78, bulletDiameter)
@@ -299,6 +302,21 @@ enum DocumentTypesetter {
                 && !block.runs.contains(where: { $0.traits.contains(.image) })
                 && !block.rows.joined().joined().contains(where: { $0.traits.contains(.image) })
             forceExactParagraphs = !deferBlock && [.table, .image, .math, .diagram].contains(block.kind)
+            func displayMath() -> NSAttributedString {
+                deferBlock
+                    ? preparation!.placeholder(block: blockIndex, slot: preparationSlot, runs: block.runs)
+                    : attachment {
+                        MissingGlyphFallback.applying(
+                            to:
+                                MathAttachment(
+                                    source: block.text, size: style.size, display: true, options: style.mathOptions,
+                                    textStyle: style
+                                )
+                                .attributed(
+                                    color: style.textColor,
+                                    fallbackFont: style.font(size: style.size * 0.88, code: true)))
+                    }!
+            }
             if block.kind == .heading {
                 let size = style.size * style.headingScale(block.level)
                 let fontSize = style.headingSize(block.level)
@@ -317,25 +335,6 @@ enum DocumentTypesetter {
                 y += place(
                     attributed(block.runs), x: left, y: y, width: measure, size: style.size,
                     alignment: block.alignment ?? .centered)
-                y += style.size * 0.65
-            } else if block.kind == .math {
-                let math =
-                    deferBlock
-                    ? preparation!.placeholder(block: blockIndex, slot: 0, runs: block.runs)
-                    : attachment {
-                        MissingGlyphFallback.applying(
-                            to:
-                                MathAttachment(
-                                    source: block.text, size: style.size, display: true, options: style.mathOptions
-                                )
-                                .attributed(
-                                    color: style.textColor,
-                                    fallbackFont: style.font(size: style.size * 0.88, code: true)))
-                    }!
-                y += style.size * 0.5
-                y += place(
-                    math, x: left,
-                    y: y, width: measure, size: style.size, alignment: .centered)
                 y += style.size * 0.65
             } else if block.kind == .diagram && style.mermaidEnabled, let diagram = diagram(block) {
                 y += style.size * 0.5
@@ -452,10 +451,10 @@ enum DocumentTypesetter {
                 y += style.size
             } else {
                 let isCode = block.kind == .code || block.kind == .diagram
-                var inset: CGFloat =
-                    isCode
-                    ? codePadding.left
-                    : block.kind == .quote ? quoteStep * CGFloat(max(1, block.level)) : listInsets[blockIndex] ?? 0
+                let isMath = block.kind == .math
+                if isMath { y += style.size * 0.5 }
+                let quotes = block.kind == .quote ? max(1, block.level) : block.quoteDepth
+                var inset = isCode ? codePadding.left : quoteStep * CGFloat(quotes) + (listInsets[blockIndex] ?? 0)
                 if let label = block.footnoteLabel, let display = block.footnoteDisplay {
                     // Styled like the in-text reference: script size, raised by the superscript shift.
                     let marker = attributed([InlineRun(display, traits: [.footnote])])
@@ -514,10 +513,14 @@ enum DocumentTypesetter {
                             caption, x: left + inset, y: y, width: contentWidth, size: style.size * 0.75,
                             alignment: .leading) + 4
                 }
-                let attr = attributed(
-                    block.runs, size: style.size * (isCode ? 0.88 : 1), code: isCode, imageMaxWidth: contentWidth,
-                    syntax: block.syntaxTokens)
-                let alignment: ParagraphAlignment = isCode ? .leading : (block.alignment ?? style.alignment)
+                let attr =
+                    isMath
+                    ? displayMath()
+                    : attributed(
+                        block.runs, size: style.size * (isCode ? 0.88 : 1), code: isCode, imageMaxWidth: contentWidth,
+                        syntax: block.syntaxTokens)
+                let alignment: ParagraphAlignment =
+                    isCode ? .leading : (block.alignment ?? (isMath ? .centered : style.alignment))
                 let bodyParagraph =
                     block.kind == .paragraph && block.level == 0 && block.prefix.isEmpty && block.footnoteLabel == nil
                 if bodyParagraph { y += style.size * style.paraSpaceBefore }
@@ -531,7 +534,7 @@ enum DocumentTypesetter {
                 y += place(
                     attr, x: left + inset, y: y, width: contentWidth, size: style.size * (isCode ? 0.88 : 1),
                     alignment: alignment, indent: indent, verbatim: isCode, isBodyParagraph: bodyParagraph)
-                if block.kind == .quote, let placed = paragraphs.last, let first = placed.paragraph.lines.first,
+                if quotes > 0, let placed = paragraphs.last, let first = placed.paragraph.lines.first,
                     let last = placed.paragraph.lines.last
                 {
                     // Lines put all their leading below the baseline, so center the bar
@@ -540,13 +543,17 @@ enum DocumentTypesetter {
                     let halfLine = style.size * style.lineSpacing / 2
                     let barTop = placed.origin.y + first.origin.y - capMiddle - halfLine
                     let barBottom = placed.origin.y + last.origin.y - capMiddle + halfLine
-                    for depth in 0..<max(1, block.level) {
+                    for depth in 0..<quotes {
                         let x = left + CGFloat(depth) * quoteStep + markerInset + 1.5
                         rules.append(
                             PaintedRule(
                                 start: CGPoint(x: x, y: barTop), end: CGPoint(x: x, y: barBottom),
                                 color: style.ruleColor, width: 3))
                     }
+                }
+                if isMath {
+                    y += style.size * 0.65
+                    continue
                 }
                 if bodyParagraph { firstBodyParagraph = false }
                 if isCode {
