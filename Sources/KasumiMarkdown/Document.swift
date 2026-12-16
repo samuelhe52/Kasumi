@@ -40,7 +40,6 @@ struct DocumentBlock: Identifiable, Sendable {
     var prefix = ""
     /// Index of the innermost container in ParsedDocument.containers.
     var containerID: Int? = nil
-    var quoteDepth = 0
     var language: String?
     var syntaxTokens: [CodeSyntax.Token] = []
     var codeSource: String?
@@ -214,7 +213,6 @@ enum DocumentParser {
                         append(
                             node, kind: .math, runs: [InlineRun(math.text)], level: listDepth,
                             prefix: index == 0 ? prefix : "", alignment: alignment, lines: math.sourceLines)
-                        blocks[blocks.count - 1].quoteDepth = quoteDepth
                         start = index + (isBreak(index + 1) ? 2 : 1)
                         first = math.sourceLines.upperBound + 1
                     }

@@ -35,10 +35,11 @@ struct PaintedRect {
 }
 struct PaintedRule {
     let start: CGPoint
-    let end: CGPoint
+    var end: CGPoint
     let color: PlatformColor
     var width: CGFloat = 1
     var tableIndex: Int? = nil
+    var isQuoteBar = false
 }
 public struct DocumentInsets: Sendable, Equatable {
     public var top: CGFloat
@@ -82,6 +83,50 @@ struct DocumentLayout {
 }
 
 enum DocumentTypesetter {
+    private struct ContainerColumn {
+        var inset: CGFloat = 0
+        var markerX: CGFloat = 0
+        var slot: CGFloat = 0
+        var quoteID: Int?
+    }
+
+    // Resolve from the outside in: `> - text` and `- > text` have the same
+    // total indent, but the marker and bar trade places.
+    private static func containerColumns(
+        _ containers: [DocumentBlock.Container], style: Typography, markerInset: CGFloat, markerGap: CGFloat,
+        bulletDiameter: CGFloat, quoteStep: CGFloat
+    ) -> [ContainerColumn] {
+        var columns = Array(repeating: ContainerColumn(), count: containers.count)
+        let minimum = style.size * 0.78
+        for container in containers {
+            guard case .item(let marker, _) = container.kind, let list = container.parent else { continue }
+            let width: CGFloat
+            if marker == "•" || marker == "☐" || marker == "☑" {
+                width = bulletDiameter
+            } else {
+                let line = CTLineCreateWithAttributedString(style.attributed([InlineRun(marker)]))
+                width = CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil))
+            }
+            columns[list].slot = max(columns[list].slot, minimum, width)
+        }
+        for (id, container) in containers.enumerated() {
+            var column = container.parent.map { columns[$0] } ?? ContainerColumn()
+            switch container.kind {
+            case .list:
+                column.slot = columns[id].slot
+                column.markerX = column.inset + markerInset
+                column.inset = column.markerX + column.slot + markerGap
+            case .item:
+                break
+            case .quote:
+                column.quoteID = id
+                column.inset += quoteStep
+            }
+            columns[id] = column
+        }
+        return columns
+    }
+
     static func layout(
         _ document: ParsedDocument, width: CGFloat, style unresolvedStyle: Typography, insets: DocumentInsets = .reader,
         scrollableTables: Bool = false, preparation: ReflowPreparation? = nil, viewport: ViewportConstruction? = nil,
@@ -95,53 +140,20 @@ enum DocumentTypesetter {
             style.profileValues[.hyphenationLanguage] = .string(document.languageAnalysis.hyphenationLanguage)
         }
         let available = max(20, width - insets.left - insets.right)
-        let measure = style.limitWidth ? min(available, style.widthLimit) : available
-        let left = insets.left + (available - measure) / 2
+        let pageMeasure = style.limitWidth ? min(available, style.widthLimit) : available
+        let pageLeft = insets.left + (available - pageMeasure) / 2
         let theme = style.documentTheme
         let codeStyle = style.codeBlockStyle.resolved
-        let codePadding = codeStyle.padding(fitting: measure)
         let markerInset = style.profileValues.resolved(.markerInset).number! * style.size
         let markerGap = style.profileValues.resolved(.listMarkerGap).number!
         let bulletDiameter = style.profileValues.resolved(.listBulletSize).number! * style.size
-        let quoteStep = markerInset + 3 + style.profileValues.resolved(.quoteBarGap).number!
-        // A list shares marker columns across its numbered, bullet and task rows.
-        // Include continuation paragraphs and preserve a distinct column per depth.
-        func isListRow(_ block: DocumentBlock) -> Bool {
-            (block.kind == .paragraph || block.kind == .math) && block.level > 0 && block.footnoteLabel == nil
-        }
-        var listInsets: [Int: CGFloat] = [:]
-        var listSlots: [Int: CGFloat] = [:]
-        var listStart = 0
-        while listStart < document.blocks.count {
-            let start = document.blocks[listStart]
-            guard isListRow(start) else {
-                listStart += 1
-                continue
-            }
-            var end = listStart
-            var slots: [Int: CGFloat] = [:]
-            while end < document.blocks.count {
-                let block = document.blocks[end]
-                guard isListRow(block) else { break }
-                let width =
-                    block.prefix == "•" || block.prefix == "☐" || block.prefix == "☑"
-                    ? max(style.size * 0.78, bulletDiameter)
-                    : CGFloat(
-                        CTLineGetTypographicBounds(
-                            CTLineCreateWithAttributedString(style.attributed([InlineRun(block.prefix)])), nil, nil, nil
-                        ))
-                slots[block.level] = max(slots[block.level] ?? style.size * 0.78, width)
-                end += 1
-            }
-            for index in listStart..<end {
-                let depth = document.blocks[index].level
-                listSlots[index] = slots[depth] ?? style.size * 0.78
-                listInsets[index] = (1...depth).reduce(CGFloat(0)) {
-                    $0 + markerInset + (slots[$1] ?? style.size * 0.78) + markerGap
-                }
-            }
-            listStart = end
-        }
+        let barWidth: CGFloat = 3
+        let quoteGap = style.profileValues.resolved(.quoteBarGap).number!
+        let quoteStep = markerInset + barWidth + quoteGap
+        let columns = containerColumns(
+            document.containers, style: style, markerInset: markerInset, markerGap: markerGap,
+            bulletDiameter: bulletDiameter, quoteStep: quoteStep)
+        var quoteRules: [Int: Int] = [:]
         var y = insets.top
         let storage = NSMutableAttributedString(string: "")
         var storageLength = 0
@@ -186,7 +198,7 @@ enum DocumentTypesetter {
                         syntax,
                         to: style.attributed(
                             runs, size: size, heading: heading, code: code, headingLevel: headingLevel,
-                            baseURL: document.baseURL, imageMaxWidth: imageMaxWidth ?? measure),
+                            baseURL: document.baseURL, imageMaxWidth: imageMaxWidth ?? pageMeasure),
                         theme: theme))
             }
             func prepared() -> NSAttributedString {
@@ -201,7 +213,7 @@ enum DocumentTypesetter {
             if let viewport { return viewport.attachment(block: preparationBlock, build: build) }
             return build()
         }
-        func diagram(_ block: DocumentBlock) -> NSAttributedString? {
+        func diagram(_ block: DocumentBlock, measure: CGFloat) -> NSAttributedString? {
             attachment {
                 guard
                     let scene = try? MermaidTypesetter.layout(
@@ -243,7 +255,7 @@ enum DocumentTypesetter {
                 paragraph = ParagraphTypesetter.layout(
                     attributed, width: max(1, width), fontSize: size, lineSpacing: style.lineSpacing,
                     alignment: alignment, indent: indent, verbatim: verbatim, profileValues: paragraphValues,
-                    outerWidth: measure, baseEm: style.size, preparation: prepared, deferFragments: prepared != nil)
+                    outerWidth: pageMeasure, baseEm: style.size, preparation: prepared, deferFragments: prepared != nil)
                 viewport?.exact[index] = paragraph
                 preparation?.measuredHeight(paragraph.height, at: index, width: max(1, width))
             }
@@ -278,6 +290,25 @@ enum DocumentTypesetter {
         var firstBodyParagraph = true
         for (blockIndex, block) in document.blocks.enumerated() {
             let top = y
+            let column = block.containerID.map { columns[$0] } ?? ContainerColumn()
+            let left = pageLeft + column.inset
+            let measure = max(12, pageMeasure - column.inset)
+            func extendQuotes(from start: CGFloat, to end: CGFloat) {
+                var quote = column.quoteID
+                while let id = quote {
+                    if let index = quoteRules[id] {
+                        rules[index].end.y = end
+                    } else {
+                        let x = pageLeft + columns[id].inset - quoteGap - barWidth / 2
+                        quoteRules[id] = rules.count
+                        rules.append(
+                            PaintedRule(
+                                start: CGPoint(x: x, y: start), end: CGPoint(x: x, y: end),
+                                color: style.ruleColor, width: barWidth, isQuoteBar: true))
+                    }
+                    quote = document.containers[id].parent.flatMap { columns[$0].quoteID }
+                }
+            }
             defer {
                 if let lines = block.sourceLines, y > top {
                     sourceBlocks.append(SourceBlockPosition(lines: lines, start: top, top: headings[block.id] ?? top))
@@ -322,23 +353,28 @@ enum DocumentTypesetter {
                 let fontSize = style.headingSize(block.level)
                 if y > insets.top { y += size * style.headingSpaceBefore }
                 firstBodyParagraph = true
-                headings[block.id] = y
+                let headingTop = y
+                headings[block.id] = headingTop
                 let slug = anchorSlug(block.text)
                 let duplicate = headingCounts[slug, default: 0]
                 anchors[slug + (duplicate == 0 ? "" : "-\(duplicate)")] = y
                 headingCounts[slug] = duplicate + 1
                 y += place(
-                    attributed(block.runs, size: fontSize, heading: true, headingLevel: block.level), x: left, y: y,
-                    width: measure, size: size, alignment: block.alignment ?? style.headingAlignment)
+                    attributed(block.runs, size: fontSize, heading: true, headingLevel: block.level, imageMaxWidth: measure),
+                    x: left, y: y, width: measure, size: size, alignment: block.alignment ?? style.headingAlignment)
+                extendQuotes(from: headingTop, to: y)
                 y += size * style.headingSpaceAfter
             } else if block.kind == .image {
                 y += place(
-                    attributed(block.runs), x: left, y: y, width: measure, size: style.size,
+                    attributed(block.runs, imageMaxWidth: measure), x: left, y: y, width: measure, size: style.size,
                     alignment: block.alignment ?? .centered)
+                extendQuotes(from: top, to: y)
                 y += style.size * 0.65
-            } else if block.kind == .diagram && style.mermaidEnabled, let diagram = diagram(block) {
+            } else if block.kind == .diagram && style.mermaidEnabled, let diagram = diagram(block, measure: measure) {
                 y += style.size * 0.5
+                let diagramTop = y
                 y += place(diagram, x: left, y: y, width: measure, size: style.size, alignment: .centered)
+                extendQuotes(from: diagramTop, to: y)
                 y += style.size * 0.65
             } else if block.kind == .rule {
                 y += 12
@@ -346,6 +382,7 @@ enum DocumentTypesetter {
                     PaintedRule(
                         start: CGPoint(x: left, y: y), end: CGPoint(x: left + measure, y: y), color: style.ruleColor))
                 y += 20
+                extendQuotes(from: top, to: y)
             } else if block.kind == .table, let first = block.rows.first, !first.isEmpty {
                 let grid = style.profileValues.resolved(.tableStyle).string == "grid"
                 let columns = first.count
@@ -448,13 +485,14 @@ enum DocumentTypesetter {
                         id: tableIndex,
                         frame: CGRect(x: tableLeft, y: top - 1, width: min(measure, tableWidth), height: y - top + 2),
                         contentWidth: tableWidth, textOffsets: textStart..<max(textStart, storageLength - 1)))
+                extendQuotes(from: top, to: y)
                 y += style.size
             } else {
                 let isCode = block.kind == .code || block.kind == .diagram
                 let isMath = block.kind == .math
                 if isMath { y += style.size * 0.5 }
-                let quotes = block.kind == .quote ? max(1, block.level) : block.quoteDepth
-                var inset = isCode ? codePadding.left : quoteStep * CGFloat(quotes) + (listInsets[blockIndex] ?? 0)
+                let codePadding = isCode ? codeStyle.padding(fitting: measure) : .zero
+                var inset = codePadding.left
                 if let label = block.footnoteLabel, let display = block.footnoteDisplay {
                     // Styled like the in-text reference: script size, raised by the superscript shift.
                     let marker = attributed([InlineRun(display, traits: [.footnote])])
@@ -473,10 +511,10 @@ enum DocumentTypesetter {
                             width: max(1, markerWidth + 1), size: style.size, alignment: .leading)
                     }
                 }
-                let contentWidth = max(12, measure - inset - (isCode ? codePadding.right : 0))
+                let contentWidth = max(12, measure - inset - codePadding.right)
                 if !block.prefix.isEmpty {
-                    let slot = listSlots[blockIndex] ?? style.size * 0.78
-                    let x = left + inset - markerGap - slot
+                    let slot = column.slot
+                    let x = pageLeft + column.markerX
                     let marker = NSMutableAttributedString(
                         attributedString: attributed([InlineRun(block.prefix)], allowPlaceholder: false))
                     if block.prefix == "•" {
@@ -534,21 +572,16 @@ enum DocumentTypesetter {
                 y += place(
                     attr, x: left + inset, y: y, width: contentWidth, size: style.size * (isCode ? 0.88 : 1),
                     alignment: alignment, indent: indent, verbatim: isCode, isBodyParagraph: bodyParagraph)
-                if quotes > 0, let placed = paragraphs.last, let first = placed.paragraph.lines.first,
-                    let last = placed.paragraph.lines.last
-                {
-                    // Lines put all their leading below the baseline, so center the bar
-                    // on the body font's cap height instead, one line height per line.
-                    let capMiddle = defaultFont.capHeight / 2
-                    let halfLine = style.size * style.lineSpacing / 2
-                    let barTop = placed.origin.y + first.origin.y - capMiddle - halfLine
-                    let barBottom = placed.origin.y + last.origin.y - capMiddle + halfLine
-                    for depth in 0..<quotes {
-                        let x = left + CGFloat(depth) * quoteStep + markerInset + 1.5
-                        rules.append(
-                            PaintedRule(
-                                start: CGPoint(x: x, y: barTop), end: CGPoint(x: x, y: barBottom),
-                                color: style.ruleColor, width: 3))
+                if column.quoteID != nil, !isCode {
+                    if !isMath, let placed = paragraphs.last, let first = placed.paragraph.lines.first,
+                        let last = placed.paragraph.lines.last
+                    {
+                        // Center the outer ends on the cap-height band, not the leading below each line.
+                        let center = placed.origin.y - defaultFont.capHeight / 2
+                        let halfLine = style.size * style.lineSpacing / 2
+                        extendQuotes(from: center + first.origin.y - halfLine, to: center + last.origin.y + halfLine)
+                    } else {
+                        extendQuotes(from: top, to: y)
                     }
                 }
                 if isMath {
@@ -560,6 +593,7 @@ enum DocumentTypesetter {
                     let contentFrame = CGRect(
                         x: left + inset, y: codeContentTop, width: contentWidth, height: y - codeContentTop)
                     y += codePadding.bottom
+                    extendQuotes(from: top, to: y)
                     let frame = CGRect(x: left, y: top, width: measure, height: y - top)
                     if codeStyle.drawsBackground {
                         backgrounds.append(

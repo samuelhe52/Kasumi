@@ -61,6 +61,19 @@ fileprivate struct PaginationSnapshot: Decodable {
     #expect(giant.count == 1 && giant[0].scale == 0.5)
 }
 
+@Test func paginationSplitsQuotedListsWithoutScalingTheText() throws {
+    let source = (1...12).map { "> - Item \($0)" }.joined(separator: "\n")
+    let layout = DocumentTypesetter.layout(DocumentParser.parse(source), width: 300, style: Typography(), insets: .zero)
+    let pages = try DocumentPaginator.pages(for: layout, contentHeight: 100)
+    #expect(pages.count > 1)
+    #expect(pages.allSatisfy { $0.scale == 1 })
+    for paragraph in layout.paragraphs {
+        let line = try #require(paragraph.paragraph.lines.first)
+        let baseline = paragraph.origin.y + line.origin.y
+        #expect(pages.contains { $0.range.lowerBound <= baseline - line.ascent && baseline + line.descent <= $0.range.upperBound })
+    }
+}
+
 @Test func paginationKeepsAtLeastTwoProseLinesAcrossBreaks() throws {
     func ranges(prefix: CGFloat, lineHeights: [CGFloat], pageHeight: CGFloat) throws -> [Range<CGFloat>] {
         var bands: [PaginationBand] = prefix > 0 ? [.init(range: 0..<prefix)] : []

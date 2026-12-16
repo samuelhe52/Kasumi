@@ -43,7 +43,9 @@ enum DocumentPaginator {
         }
         for rect in layout.imageBounds { bands.append(PaginationBand(range: rect.minY..<rect.maxY)) }
         for range in layout.paginationGroups { bands.append(PaginationBand(range: range)) }
-        for rule in layout.rules {
+        // Quote bars span independent lines and list items. The PDF page clip
+        // splits the stroke; treating it as content would shrink the whole quote.
+        for rule in layout.rules where !rule.isQuoteBar {
             let top = min(rule.start.y, rule.end.y) - rule.width / 2
             let bottom = max(rule.start.y, rule.end.y) + rule.width / 2
             bands.append(PaginationBand(range: top..<bottom))

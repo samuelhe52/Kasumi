@@ -182,6 +182,65 @@ func profileHeadingAndTraditionalFacesStaySeparateFromBodySubstitution() throws 
     )
 }
 
+@Test func quotedListsKeepTheirOwnColumnsAndOneContinuousBar() throws {
+    let source = """
+        > 或：向任意方向作射线
+        > - 从右至左
+        >   - 内层
+        > - 从左至右
+        >
+        >   延续
+
+        > 另一段引用
+        """
+    let page = DocumentTypesetter.layout(DocumentParser.parse(source), width: 320, style: Typography(), insets: .zero)
+    func text(_ string: String) throws -> PlacedText {
+        try #require(page.paragraphs.first { $0.paragraph.attributed.string == string })
+    }
+    let intro = try text("或：向任意方向作射线")
+    let first = try text("从右至左")
+    let nested = try text("内层")
+    let last = try text("从左至右")
+    let continuation = try text("延续")
+    let next = try text("另一段引用")
+    try #require(page.rules.count == 2)
+    let bar = page.rules[0]
+    #expect(intro.origin.x - (bar.start.x + bar.width / 2) == 10)
+    #expect(bar.start.y < intro.origin.y + intro.paragraph.lines[0].origin.y)
+    #expect(bar.end.y > continuation.origin.y + continuation.paragraph.lines[0].origin.y)
+    #expect(bar.end.y < page.rules[1].start.y)
+    #expect(next.origin.x == intro.origin.x)
+    let bullets = page.backgrounds.map(\.rect)
+    try #require(bullets.count == 3)
+    #expect(bullets[0].minX >= intro.origin.x && bullets[0].maxX < first.origin.x)
+    #expect(bullets[1].minX >= first.origin.x && bullets[1].maxX < nested.origin.x)
+    #expect(bullets[2].minX == bullets[0].minX)
+    #expect(first.origin.x == last.origin.x && last.origin.x == continuation.origin.x)
+}
+
+@Test func quotesInsideListsKeepTheOuterMarkerOutsideTheBar() throws {
+    let source = """
+        - > Outer
+          > > Nested
+          >
+          > 99. One
+          > 1. Two
+          >    $$x$$
+          >    More
+        """
+    let page = DocumentTypesetter.layout(DocumentParser.parse(source), width: 320, style: Typography(), insets: .zero)
+    try #require(page.rules.count == 2)
+    let outer = page.rules[0]
+    let inner = page.rules[1]
+    let bullet = try #require(page.backgrounds.first?.rect)
+    #expect(bullet.maxX < outer.start.x && outer.start.x < inner.start.x)
+    #expect(outer.start.y < inner.start.y && inner.end.y < outer.end.y)
+    let marker = try #require(page.paragraphs.first { $0.paragraph.attributed.string == "100." })
+    let one = try #require(page.paragraphs.first { $0.paragraph.attributed.string == "One" })
+    #expect(marker.origin.x > outer.start.x && marker.origin.x + marker.bounds.width < one.origin.x)
+    #expect(page.paragraphs.suffix(3).allSatisfy { $0.origin.x == one.origin.x })
+}
+
 @Test func profileThemeHighlightsAndCapsulesReachTheRaster() throws {
     let document = DocumentParser.parse("==highlight== and `capsule()`")
     var style = Typography().applying(ProfileValues([.codeCapsule: .flag(true)]))

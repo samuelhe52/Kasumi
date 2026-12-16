@@ -708,7 +708,7 @@
     "id": "quote_bar_gap",
     "label": "Quote bar gap",
     "kind": "number",
-    "defaultValue": 17,
+    "defaultValue": 10,
     "choices": [],
     "parserRange": [
       0.0,

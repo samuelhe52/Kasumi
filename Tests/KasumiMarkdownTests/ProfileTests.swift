@@ -92,7 +92,7 @@ fileprivate let nativeProfileFactories: [ProfileFactoryExpectation] = [
         .cjkItalicFace: .string("kai"), .cjkStrongFace: .string("black"), .cjkPunctFace: .string("simsong"),
         .mathFont: .string("newcm-regular"), .mathRadicalGap: .number(1), .mathFracBarOverhang: .number(0),
         .footnoteMarkSep: .number(0.3), .printBodySize: .number(10.5),
-        .markerInset: .number(0.5), .listMarkerGap: .number(8), .listBulletSize: .number(0.3), .quoteBarGap: .number(17)
+        .markerInset: .number(0.5), .listMarkerGap: .number(8), .listBulletSize: .number(0.3), .quoteBarGap: .number(10)
     ]
     #expect(expected.count == 50)
     #expect(ProfileSchema.specifications.count == 50)

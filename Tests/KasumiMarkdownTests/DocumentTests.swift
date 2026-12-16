@@ -350,13 +350,18 @@ import Testing
 
 @Test func displayMathPreservesLazyContainerBoundaries() {
     let source = "> first\n$$x$$\n> second\n\n- $$x$$\ncontinued\n\n- > first\n  > \\[y\\]\nlast"
-    let blocks = DocumentParser.parse(source).blocks
+    let document = DocumentParser.parse(source)
+    let blocks = document.blocks
     #expect(blocks.map(\.text) == ["first", "x", "second", "x", "continued", "first", "y", "last"])
     for group in [blocks.prefix(3), blocks.dropFirst(3).prefix(2), blocks.suffix(3)] {
         #expect(group.first?.containerID != nil)
         #expect(Set(group.map(\.containerID)).count == 1)
     }
-    #expect(blocks.filter { $0.kind == .math }.map(\.quoteDepth) == [1, 0, 1])
+    let quoted = blocks.filter { $0.kind == .math }.map { block in
+        if let id = block.containerID, case .quote = document.containers[id].kind { return true }
+        return false
+    }
+    #expect(quoted == [true, false, true])
     #expect(blocks.last?.kind == .quote)
 }
 
