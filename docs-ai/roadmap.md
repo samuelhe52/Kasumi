@@ -167,6 +167,10 @@ Retained after milestone closure; not prerequisites for starting Reader 2:
 - The Mac harness prepares complete idle geometry for bounded local image
   documents. iOS validation uses a launch switch pending physical-device
   measurements. See [002.032](002-rendering-engine/032-idle-layout-for-local-images.md).
+- Technical notes improved on 2026-12-16: display formulas no longer need blank
+  lines, more LaTeX renders natively, SVG labels keep styled spans, and PDFs keep
+  hanging punctuation. Some indentation, delimiter and SVG positioning cases
+  remain open. See [002.034](002-rendering-engine/034-technical-notes.md).
 - Known limitations: [renderer gaps](002-rendering-engine/renderer-gaps.md).
   Ligature-span and Han combining-mark width repairs shipped on 2026-11-16;
   see [002.002](002-rendering-engine/002-shaped-cluster-integrity.md).

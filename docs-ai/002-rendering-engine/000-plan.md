@@ -127,3 +127,4 @@ Library tests pass on macOS and the iOS simulator, including comparisons against
 - Updated 2026-11-18. Decode reader images on viewport demand. See [031-viewport-image-decoding.md](031-viewport-image-decoding.md).
 - Updated 2026-11-18. Prepare bounded local image geometry during idle time in opt-in reader sessions. See [032-idle-layout-for-local-images.md](032-idle-layout-for-local-images.md).
 - Updated 2026-11-30. Ragged-right headings by default, four-space code tab stops, and two-line prose page breaks. See [033-headings-code-tabs-and-page-breaks.md](033-headings-code-tabs-and-page-breaks.md).
+- Updated 2026-12-16. Technical notes: display math, formula coverage, SVG labels and hanging punctuation in PDFs. See [034-technical-notes.md](034-technical-notes.md).

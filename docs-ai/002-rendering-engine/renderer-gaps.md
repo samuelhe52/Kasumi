@@ -5,8 +5,7 @@ that fixes it; add one when a limitation is found and not fixed.
 
 - Text: right-to-left paragraphs fall back to Core Text (no bidi painting in
   the paragraph engine); `unicode-linebreak` differs from 59 of 7,654 Unicode 15
-  test vectors; characters missing from every installed font have no defined
-  fallback. Automatic hyphenation uses a bounded stopword heuristic; weak,
+  test vectors. Automatic hyphenation uses a bounded stopword heuristic; weak,
   unsupported and ambiguous/mixed-language samples fall back to US English.
   Choose an explicit language for reliable dictionary selection.
 - Fonts: the CJK faces the presets use aren't installed on iOS until a client
@@ -27,10 +26,18 @@ that fixes it; add one when a limitation is found and not fixed.
   visits each code block's native spans after one tokenization pass. First use
   still loads the syntax set and initializes grammar state and regexes. See
   [002.006](006-syntax-highlighting.md) and [002.025](025-one-pass-syntax-spans.md).
-- Math: limited LaTeX coverage beyond the tested cases. `\[...\]` display math
-  is recognized only when `\[` opens a line and `\]` ends one, so mid-line
-  `\[x\]` stays an escaped bracket, while a line wrapped in escaped brackets
-  becomes math; `\(...\)` can't span lines.
+- Math: an unsupported command or a symbol missing from the math font makes the
+  whole formula appear as TeX source. `array` columns accept only `l`, `c` and
+  `r`, not rules or paragraph columns. Row spacing such as `\\[4pt]` prints the
+  bracketed length, and `\big`-style sizes are ignored. `\operatorname*` stacks
+  its limits even in inline math. `\(...\)` cannot span lines.
+- Display math: `$$` and `\[` must open a line, and their closers must end one.
+  Otherwise `$$x$$` is inline math and `\[x\]` is bracketed text. Delimiters
+  can pair across list and quote boundaries, so an unclosed `$$` can absorb
+  everything up to the next one. Text indented four or more columns past its
+  container can become a code block after a display. A display indented that far
+  in a list or quote paragraph can stay inline with a stray `#`. See
+  [technical notes](034-technical-notes.md).
 - Diagrams: rich HTML labels and sequence actor link menus are unsupported.
   Rendered labels support selection and Find. Flowchart and class nodes
   support URL links. See [diagram interactions](027-diagram-interactions.md).
@@ -42,10 +49,18 @@ that fixes it; add one when a limitation is found and not fixed.
   [adaptive tables](005-table-layout.md) for behavior and validation limits.
 - HTML: tables fall back to lines of text. CSS and theme-specific picture
   sources are unsupported. Details stay expanded in the reader and exports.
-- SVG: SwiftDraw can render a supported subset of an image. The loader limits
+- SVG: SwiftDraw renders a subset of SVG. The loader limits
   source data to 20 MiB and the intrinsic 3× canvas to 8,192 pixels per axis
   and 40 million pixels total. PDF embeds the intrinsic raster. See
   [reader SVG sizing](030-reader-svg-raster-size.md).
+- SVG labels: mixed span styles work, but `dx` and `dy` are ignored.
+  `baseline-shift` supports only `sub`, set on the span itself rather than in a
+  stylesheet. Per-character position lists and font-relative positions such as
+  `2em` fall back to SwiftDraw's plain text path, which can silently drop spans.
+  If one follows an already positioned span, the label's parts can overlap. A
+  span with only `y` may restart at the label's earlier `x`. Splitting a label
+  at a positioned span moves its `id` to a group, so `text#id` CSS rules no
+  longer match. See [technical notes](034-technical-notes.md).
 - Reader images: layout inspects source dimensions throughout the document.
   The iOS reader decodes visible images asynchronously, including cells in
   horizontally scrollable tables, and paints placeholders while pixels load.

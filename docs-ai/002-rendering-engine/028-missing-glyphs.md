@@ -24,8 +24,10 @@ replacement on their own.
 
 Reader Copy and Find use the original grapheme, including in diagram labels.
 The PDF paints and extracts the square. There is no additional reader alert.
-The existing math-font diagnostics still govern missing glyphs inside native
-TeX. Tests cover adjacent missing supplementary-plane characters, code,
+In formulas, text labels and CJK characters use the same fallback. A symbol
+missing from the math font instead makes the whole formula appear as TeX
+source. See [technical notes](034-technical-notes.md).
+Tests cover adjacent missing supplementary-plane characters, code,
 diagram labels, normal Han and emoji fallback, and PDF output.
 
 On the iPhone 18 Pro simulator running iOS 27.2, the reader displayed
