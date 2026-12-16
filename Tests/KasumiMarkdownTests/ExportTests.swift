@@ -402,3 +402,105 @@ fileprivate struct PaginationSnapshot: Decodable {
     #expect(localLinks == 2)
     #expect(foundRTL)
 }
+
+@Test(arguments: ["$", "$$"])
+func twoColumnPDFFitsTheLastTermOfWideMath(delimiter: String) throws {
+    // Only the final term paints. PDF text extraction also sees clipped glyphs.
+    let source = delimiter + #"\hphantom{MMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMM}X"# + delimiter
+    let document = DocumentParser.parse(source)
+    var options = PDFExportOptions()
+    options.fontSize = 9
+    options.columnCount = 2
+    options.margins = .init(top: 18, left: 18, bottom: 18, right: 18)
+    options.pageNumbers = false
+    let data = try DocumentExporter.pdfData(document, style: Typography(), options: options)
+    let provider = try #require(CGDataProvider(data: data as CFData))
+    let pdf = try #require(CGPDFDocument(provider))
+    let page = try #require(pdf.page(at: 1))
+    let right = (options.paperSize.width - options.columnGap) / 2
+    var pixels = [UInt8](repeating: 255, count: 64 * 128)
+    try pixels.withUnsafeMutableBytes { buffer in
+        let context = try #require(
+            CGContext(
+                data: buffer.baseAddress, width: 64, height: 128, bitsPerComponent: 8, bytesPerRow: 64,
+                space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue))
+        context.scaleBy(x: 2, y: 2)
+        context.translateBy(x: 32 - right, y: 64 - options.paperSize.height)
+        context.drawPDFPage(page)
+    }
+    #expect(pixels.contains { $0 < 128 })
+}
+
+@Test func wideInlineMathStaysInsideIndentedParagraphsAndTableCells() throws {
+    let formula = "$" + String(repeating: "x+", count: 30) + "y$"
+    let document = DocumentParser.parse("Intro\n\n\(formula)\n\n| A | B |\n|---|---|\n| \(formula) | Text |")
+    let style = Typography().applying(ProfileValues([.paraSeparation: .string("indent")]))
+    let layout = DocumentTypesetter.layout(document, width: 220, style: style, insets: .zero)
+    let equations = layout.paragraphs.filter { $0.paragraph.attributed.string == "\u{FFFC}" }
+    try #require(equations.count == 2)
+    #expect(equations[0].bounds.maxX <= 220.01)
+    let neighbor = try #require(layout.paragraphs.first { $0.paragraph.attributed.string == "Text" })
+    #expect(equations[1].bounds.maxX < neighbor.origin.x)
+}
+
+@Test func twoColumnPDFPairsSlicesAndPositionsLinks() throws {
+    let document = MarkdownDocument(
+        markdown: (0..<41).map { "[Row\($0)](https://example.com/\($0))" }.joined(separator: "\n\n"))
+    var options = PDFExportOptions()
+    options.paperSize = CGSize(width: 200, height: 180)
+    options.margins = .init(top: 20, left: 20, bottom: 20, right: 20)
+    options.footerTemplate = "{page} of {pages}"
+    func render() throws -> PDFDocument {
+        let data = try DocumentExporter.pdfData(document.parsed, style: RenderStyle().typography, options: options)
+        return try #require(PDFDocument(data: data))
+    }
+    let single = try render()
+    options.columnCount = 2
+    options.columnGap = 20
+    options.paperSize.width = 380
+    let pdf = try render()
+    #expect(pdf.pageCount == (single.pageCount + 1) / 2)
+    for index in 0..<pdf.pageCount {
+        let page = try #require(pdf.page(at: index))
+        #expect(page.string?.contains("\(index + 1) of \(pdf.pageCount)") == true)
+        for column in 0..<2 {
+            let slice = index * 2 + column
+            let expected = slice < single.pageCount ? single.page(at: slice)!.annotations : []
+            let actual = page.annotations.filter { ($0.bounds.midX < 190) == (column == 0) }
+            #expect(!expected.isEmpty || slice >= single.pageCount)
+            #expect(actual.map(\.url) == expected.map(\.url))
+            for (link, original) in zip(actual, expected) {
+                #expect(abs(link.bounds.minX - original.bounds.minX - CGFloat(column * 180)) < 0.01)
+                #expect(abs(link.bounds.minY - original.bounds.minY) < 0.01)
+            }
+        }
+    }
+    options.columnGap = 340
+    #expect(throws: DocumentExportError.self) { try render() }
+    options.columnCount = 0
+    #expect(throws: DocumentExportError.self) { try render() }
+}
+
+@Test func twoColumnPDFKeepsRightColumnDestinationsAndCodeCaptions() throws {
+    let headings = (0..<8).map { "# Title\($0)\n\n[Jump](#title\($0))" }
+    let lines = (0..<40).map { String(format: "item_%03d", $0) }
+    let source = headings.joined(separator: "\n\n") + "\n\n```swift\n" + lines.joined(separator: "\n") + "\n```"
+    var options = PDFExportOptions()
+    options.columnCount = 2
+    options.paperSize = CGSize(width: 460, height: 180)
+    options.margins = .init(top: 16, left: 16, bottom: 16, right: 16)
+    options.pageNumbers = false
+    let style = RenderStyle(codeBlockStyle: ReaderCodeBlockStyle.exporting)
+    let data = try DocumentExporter.pdfData(
+        MarkdownDocument(markdown: source).parsed, style: style.typography, options: options)
+    let pdf = try #require(PDFDocument(data: data))
+    let pages = (0..<pdf.pageCount).compactMap { pdf.page(at: $0) }
+    let destinations = pages.flatMap(\.annotations).compactMap {
+        $0.destination ?? ($0.action as? PDFActionGoTo)?.destination
+    }
+    #expect(destinations.count == headings.count)
+    #expect(destinations.contains { $0.point.x > options.paperSize.width / 2 })
+    let text = pages.compactMap(\.string).joined(separator: "\n")
+    for line in lines { #expect(text.components(separatedBy: line).count == 2) }
+    #expect(pages.contains { ($0.string ?? "").components(separatedBy: "Swift").count == 3 })
+}

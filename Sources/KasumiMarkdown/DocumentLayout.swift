@@ -181,7 +181,7 @@ enum DocumentTypesetter {
         var deferBlock = false
         func attributed(
             _ runs: [InlineRun], size: Double? = nil, heading: Bool = false, code: Bool = false,
-            headingLevel: Int? = nil, imageMaxWidth: CGFloat? = nil, allowPlaceholder: Bool = true,
+            headingLevel: Int? = nil, attachmentWidth: CGFloat? = nil, allowPlaceholder: Bool = true,
             syntax: [CodeSyntax.Token] = []
         ) -> NSAttributedString {
             let slot = preparationSlot
@@ -198,7 +198,8 @@ enum DocumentTypesetter {
                         syntax,
                         to: style.attributed(
                             runs, size: size, heading: heading, code: code, headingLevel: headingLevel,
-                            baseURL: document.baseURL, imageMaxWidth: imageMaxWidth ?? pageMeasure),
+                            baseURL: document.baseURL, imageMaxWidth: attachmentWidth ?? pageMeasure,
+                            mathMaxWidth: attachmentWidth ?? .infinity),
                         theme: theme))
             }
             func prepared() -> NSAttributedString {
@@ -333,7 +334,7 @@ enum DocumentTypesetter {
                 && !block.runs.contains(where: { $0.traits.contains(.image) })
                 && !block.rows.joined().joined().contains(where: { $0.traits.contains(.image) })
             forceExactParagraphs = !deferBlock && [.table, .image, .math, .diagram].contains(block.kind)
-            func displayMath() -> NSAttributedString {
+            func displayMath(width: CGFloat) -> NSAttributedString {
                 deferBlock
                     ? preparation!.placeholder(block: blockIndex, slot: preparationSlot, runs: block.runs)
                     : attachment {
@@ -341,7 +342,7 @@ enum DocumentTypesetter {
                             to:
                                 MathAttachment(
                                     source: block.text, size: style.size, display: true, options: style.mathOptions,
-                                    textStyle: style
+                                    textStyle: style, maximumWidth: width
                                 )
                                 .attributed(
                                     color: style.textColor,
@@ -360,13 +361,13 @@ enum DocumentTypesetter {
                 anchors[slug + (duplicate == 0 ? "" : "-\(duplicate)")] = y
                 headingCounts[slug] = duplicate + 1
                 y += place(
-                    attributed(block.runs, size: fontSize, heading: true, headingLevel: block.level, imageMaxWidth: measure),
+                    attributed(block.runs, size: fontSize, heading: true, headingLevel: block.level, attachmentWidth: measure),
                     x: left, y: y, width: measure, size: size, alignment: block.alignment ?? style.headingAlignment)
                 extendQuotes(from: headingTop, to: y)
                 y += size * style.headingSpaceAfter
             } else if block.kind == .image {
                 y += place(
-                    attributed(block.runs, imageMaxWidth: measure), x: left, y: y, width: measure, size: style.size,
+                    attributed(block.runs, attachmentWidth: measure), x: left, y: y, width: measure, size: style.size,
                     alignment: block.alignment ?? .centered)
                 extendQuotes(from: top, to: y)
                 y += style.size * 0.65
@@ -427,10 +428,10 @@ enum DocumentTypesetter {
                     var height: CGFloat = style.size * style.lineSpacing + verticalPadding * 2
                     for (column, cell) in row.enumerated() where column < columns {
                         let attr =
-                            cell.contains(where: { $0.traits.contains(.image) })
+                            cell.contains(where: { $0.traits.contains(.image) || $0.traits.contains(.math) })
                             ? attributed(
                                 cell, heading: rowIndex == 0,
-                                imageMaxWidth: max(1, widths[column] - horizontalPadding * 2))
+                                attachmentWidth: max(1, widths[column] - horizontalPadding * 2))
                             : cells[rowIndex][column]
                         let alignment: ParagraphAlignment =
                             column < block.alignments.count && block.alignments[column].lowercased().contains("right")
@@ -553,9 +554,9 @@ enum DocumentTypesetter {
                 }
                 let attr =
                     isMath
-                    ? displayMath()
+                    ? displayMath(width: contentWidth)
                     : attributed(
-                        block.runs, size: style.size * (isCode ? 0.88 : 1), code: isCode, imageMaxWidth: contentWidth,
+                        block.runs, size: style.size * (isCode ? 0.88 : 1), code: isCode, attachmentWidth: contentWidth,
                         syntax: block.syntaxTokens)
                 let alignment: ParagraphAlignment =
                     isCode ? .leading : (block.alignment ?? (isMath ? .centered : style.alignment))
@@ -566,9 +567,14 @@ enum DocumentTypesetter {
                     attr.length > 0
                     ? attr.attribute(.kasumiParagraphRun, at: 0, effectiveRange: nil) as? ParagraphRunStyle : nil
                 let firstRunEm = firstRun.map { CTFontGetSize($0.baseFont) } ?? defaultFont.pointSize
-                let indent =
+                var indent =
                     bodyParagraph && block.alignment == nil && (style.indentFirstParagraph || !firstBodyParagraph)
                     ? firstRunEm * style.firstLineIndent : 0
+                if indent > 0, attr.length > 0,
+                    let math = attr.attribute(.kasumiMath, at: 0, effectiveRange: nil) as? MathAttachment
+                {
+                    indent = min(indent, max(0, contentWidth - math.width))
+                }
                 y += place(
                     attr, x: left + inset, y: y, width: contentWidth, size: style.size * (isCode ? 0.88 : 1),
                     alignment: alignment, indent: indent, verbatim: isCode, isBodyParagraph: bodyParagraph)
@@ -829,6 +835,7 @@ enum DocumentTypesetter {
             let x = line.offset(forStringIndex: range.location)
             context.saveGState()
             context.translateBy(x: x, y: 0)
+            context.scaleBy(x: math.scale, y: math.scale)
             // Formula glyphs inherit the current document foreground.
             let color =
                 attributes.attribute(.kasumiMathColor, at: range.location, effectiveRange: nil)

@@ -31,6 +31,8 @@ public struct PDFExportOptions: Sendable {
     public var margins = DocumentInsets(top: 72, left: 72, bottom: 72, right: 72)
     /// Nil uses the typography preset's print size.
     public var fontSize: CGFloat? = nil
+    public var columnCount = 1
+    public var columnGap: CGFloat = 14
     public var pageNumbers = true
     public var footerTemplate = "{page}"
     public var headerTemplate = ""
@@ -269,7 +271,12 @@ enum DocumentExporter {
         let values = [size.width, size.height, m.top, m.left, m.bottom, m.right]
         let footerHeight: CGFloat = options.pageNumbers && !options.footerTemplate.isEmpty ? 24 : 0
         let headerHeight: CGFloat = options.headerTemplate.isEmpty ? 0 : 24
-        let contentWidth = size.width - m.left - m.right
+        let columns = options.columnCount
+        guard (1...2).contains(columns), options.columnGap.isFinite, options.columnGap >= 0 else {
+            throw DocumentExportError.invalidGeometry
+        }
+        let gap = columns == 1 ? 0 : options.columnGap
+        let contentWidth = (size.width - m.left - m.right - gap) / CGFloat(columns)
         let contentHeight = size.height - m.top - m.bottom - footerHeight - headerHeight
         guard values.allSatisfy({ $0.isFinite && $0 >= 0 }),
             options.fontSize.map({ $0.isFinite && $0 > 0 }) ?? true,
@@ -286,7 +293,7 @@ enum DocumentExporter {
         let layout = DocumentTypesetter.layout(document, width: contentWidth, style: pageStyle, insets: .zero)
         try Task.checkCancellation()
         let slices = try DocumentPaginator.pages(for: layout, contentHeight: contentHeight)
-        let pages = slices.isEmpty ? [DocumentPageSlice(range: 0..<0, scale: 1)] : slices
+        let pageCount = max(1, (slices.count + columns - 1) / columns)
         let links = PDFLinkAnnotations(layout: layout, baseURL: document.baseURL)
         var mediaBox = CGRect(origin: .zero, size: size)
         let metadata: [CFString: Any] = [kCGPDFContextTitle: options.title, kCGPDFContextCreator: "KasumiMarkdown"]
@@ -298,7 +305,7 @@ enum DocumentExporter {
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.dateFormat = "yyyy-MM-dd"
         let date = formatter.string(from: options.date)
-        for (index, page) in pages.enumerated() {
+        for index in 0..<pageCount {
             try Task.checkCancellation()
             autoreleasepool {
                 context.beginPDFPage(nil)
@@ -307,32 +314,40 @@ enum DocumentExporter {
                 context.scaleBy(x: 1, y: -1)
                 context.setFillColor(style.paperColor.cgColor)
                 context.fill(mediaBox)
-                // Clip each band in paper coordinates. The text measure determines
-                // line breaks, but hanging punctuation can ink the side margins.
-                let originX = m.left + contentWidth * (1 - page.scale) / 2
-                func drawBand(_ range: Range<CGFloat>, offset: CGFloat, links: PDFLinkAnnotations?) {
-                    let y = m.top + headerHeight + offset
-                    let height = min(contentHeight - offset, (range.upperBound - range.lowerBound) * page.scale)
-                    guard height > 0 else { return }
-                    context.saveGState()
-                    context.clip(to: CGRect(x: 0, y: y, width: size.width, height: height))
-                    context.translateBy(x: originX, y: y)
-                    context.scaleBy(x: page.scale, y: page.scale)
-                    context.translateBy(x: 0, y: -range.lowerBound)
-                    links?.writeDestinations(in: context, range: range)
-                    DocumentTypesetter.draw(layout, in: context, sourceRange: range, pdfLinks: links)
-                    context.restoreGState()
+                for column in 0..<columns {
+                    let slice = index * columns + column
+                    guard slice < slices.count else { break }
+                    let page = slices[slice]
+                    let columnLeft = m.left + CGFloat(column) * (contentWidth + gap)
+                    let clipLeft = column == 0 ? 0 : columnLeft - gap / 2
+                    let clipRight = column == columns - 1 ? size.width : columnLeft + contentWidth + gap / 2
+                    // Clip each band in paper coordinates. The text measure determines
+                    // line breaks, but hanging punctuation can ink the side margins.
+                    let originX = columnLeft + contentWidth * (1 - page.scale) / 2
+                    func drawBand(_ range: Range<CGFloat>, offset: CGFloat, links: PDFLinkAnnotations?) {
+                        let y = m.top + headerHeight + offset
+                        let height = min(contentHeight - offset, (range.upperBound - range.lowerBound) * page.scale)
+                        guard height > 0 else { return }
+                        context.saveGState()
+                        context.clip(to: CGRect(x: clipLeft, y: y, width: clipRight - clipLeft, height: height))
+                        context.translateBy(x: originX, y: y)
+                        context.scaleBy(x: page.scale, y: page.scale)
+                        context.translateBy(x: 0, y: -range.lowerBound)
+                        links?.writeDestinations(in: context, range: range)
+                        DocumentTypesetter.draw(layout, in: context, sourceRange: range, pdfLinks: links)
+                        context.restoreGState()
+                    }
+                    var bodyOffset: CGFloat = 0
+                    if let header = page.continuationHeader {
+                        drawBand(header, offset: 0, links: nil)
+                        bodyOffset = (header.upperBound - header.lowerBound) * page.scale
+                    }
+                    drawBand(page.range, offset: bodyOffset, links: links)
                 }
-                var bodyOffset: CGFloat = 0
-                if let header = page.continuationHeader {
-                    drawBand(header, offset: 0, links: nil)
-                    bodyOffset = (header.upperBound - header.lowerBound) * page.scale
-                }
-                drawBand(page.range, offset: bodyOffset, links: links)
                 func drawTemplate(_ template: String, y: CGFloat) {
                     let value = template.replacingOccurrences(of: "{page}", with: String(index + 1))
                         .replacingOccurrences(
-                            of: "{pages}", with: String(pages.count)
+                            of: "{pages}", with: String(pageCount)
                         ).replacingOccurrences(of: "{file}", with: options.title).replacingOccurrences(
                             of: "{date}", with: date)
                     let attributed = NSAttributedString(
@@ -355,7 +370,7 @@ enum DocumentExporter {
                 context.restoreGState()
                 context.endPDFPage()
             }
-            progress?(.rendering(completed: index + 1, total: pages.count))
+            progress?(.rendering(completed: index + 1, total: pageCount))
         }
         try Task.checkCancellation()
     }

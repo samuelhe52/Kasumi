@@ -195,7 +195,7 @@ struct Typography: Codable, Equatable, Sendable {
 
     func attributed(
         _ runs: [InlineRun], size: Double? = nil, heading: Bool = false, code: Bool = false, headingLevel: Int? = nil,
-        baseURL: URL? = nil, imageMaxWidth: CGFloat = 960
+        baseURL: URL? = nil, imageMaxWidth: CGFloat = 960, mathMaxWidth: CGFloat = .infinity
     ) -> NSAttributedString {
         let output = NSMutableAttributedString(string: "")
         func append(
@@ -266,7 +266,8 @@ struct Typography: Codable, Equatable, Sendable {
             }
             if run.traits.contains(.math), !isCode {
                 let attachment = MathAttachment(
-                    source: run.text, size: pointSize, display: false, options: mathOptions, textStyle: self)
+                    source: run.text, size: pointSize, display: false, options: mathOptions, textStyle: self,
+                    maximumWidth: mathMaxWidth)
                 let piece = NSMutableAttributedString(
                     attributedString: attachment.attributed(
                         color: foreground, fallbackFont: font(size: pointSize * 0.88, code: true)))

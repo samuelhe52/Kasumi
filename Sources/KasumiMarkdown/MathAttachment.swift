@@ -16,13 +16,18 @@ extension NSAttributedString.Key {
 final class MathAttachment: NSObject {
     let source: String
     let result: MathLayoutResult
+    let scale: CGFloat
+    var width: CGFloat { result.box.width * scale }
     private let pointSize: CGFloat
     init(
-        source: String, size: CGFloat, display: Bool, options: MathProfileOptions = .init(), textStyle: Typography? = nil
+        source: String, size: CGFloat, display: Bool, options: MathProfileOptions = .init(), textStyle: Typography? = nil,
+        maximumWidth: CGFloat = .infinity
     ) {
         self.source = source
         self.pointSize = size
         self.result = MathTypesetter.layout(source, size: size, display: display, options: options, textStyle: textStyle)
+        // A formula is indivisible. Scale its advances and ink together, before line breaking.
+        scale = result.box.width > maximumWidth ? maximumWidth / result.box.width : 1
     }
 
     func attributed(color: PlatformColor, fallbackFont: PlatformFont? = nil) -> NSAttributedString {
@@ -44,13 +49,15 @@ final class MathAttachment: NSObject {
                 Unmanaged<MathAttachment>.fromOpaque(pointer).release()
             },
             getAscent: { pointer in
-                Unmanaged<MathAttachment>.fromOpaque(pointer).takeUnretainedValue().result.box.ascent
+                let math = Unmanaged<MathAttachment>.fromOpaque(pointer).takeUnretainedValue()
+                return math.result.box.ascent * math.scale
             },
             getDescent: { pointer in
-                Unmanaged<MathAttachment>.fromOpaque(pointer).takeUnretainedValue().result.box.descent
+                let math = Unmanaged<MathAttachment>.fromOpaque(pointer).takeUnretainedValue()
+                return math.result.box.descent * math.scale
             },
             getWidth: { pointer in
-                Unmanaged<MathAttachment>.fromOpaque(pointer).takeUnretainedValue().result.box.width
+                Unmanaged<MathAttachment>.fromOpaque(pointer).takeUnretainedValue().width
             })
         guard let delegate = CTRunDelegateCreate(&callbacks, pointer) else {
             Unmanaged<MathAttachment>.fromOpaque(pointer).release()
