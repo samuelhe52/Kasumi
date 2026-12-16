@@ -154,7 +154,7 @@ enum MacMenu {
             "Paste as New Document", #selector(MacDocumentController.pasteAsNewDocument(_:)), "v",
             modifiers: [.command, .shift], in: file)
         file.addItem(.separator())
-        reader("Export…", .export, in: file)
+        reader("Export…", .export, "e", modifiers: [.command, .shift], in: file)
         reader("Print…", .printDocument, "p", in: file)
 
         let edit = menu("Edit")

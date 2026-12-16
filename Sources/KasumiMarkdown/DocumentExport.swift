@@ -69,6 +69,16 @@ extension DocumentExport {
             document.parsed, style: style.typography, options: options, to: url, progress: progress)
     }
 
+    /// Publish the exact preview bytes, with the same cancellation boundary as a freshly rendered PDF.
+    @_spi(KasumiApp) public static func writePDF(
+        _ preview: Data, to url: URL, progress: DocumentExportProgressHandler? = nil
+    ) throws {
+        try DocumentExporter.writeAtomically(to: url) { staging in
+            progress?(.encoding)
+            try preview.write(to: staging)
+        }
+    }
+
     /// File-backed PNG/JPEG encoding avoids retaining a full encoded Data result.
     /// ImageIO still requires a complete, budgeted source bitmap. Cancellation is
     /// cooperative; layout and encoder finalization cannot be interrupted midway.

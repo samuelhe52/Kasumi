@@ -3,7 +3,7 @@ import Foundation
 import KasumiMarkdown
 import UniformTypeIdentifiers
 
-enum ReaderExportFormat: String, CaseIterable, Identifiable, Sendable {
+enum ReaderExportFormat: String, Codable, CaseIterable, Identifiable, Sendable {
     case pdf, png, jpg
     var id: Self { self }
     var label: LocalizedStringResource {
@@ -38,7 +38,7 @@ enum ReaderExportFormat: String, CaseIterable, Identifiable, Sendable {
     }
 }
 
-enum PaperPreset: String, CaseIterable, Identifiable, Sendable {
+enum PaperPreset: String, Codable, CaseIterable, Identifiable, Sendable {
     case a3, a4, a5, letter, legal, tabloid
     var id: Self { self }
     var label: String {

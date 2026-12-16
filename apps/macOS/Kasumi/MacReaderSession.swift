@@ -24,7 +24,7 @@ final class MacReaderSession {
     @ObservationIgnored private var pendingSourceJump: (id: String, text: String)?
     @ObservationIgnored private var pendingFragment: String?
     @ObservationIgnored private var readerIsReady = false
-    @ObservationIgnored var style = RenderStyle()
+    var style = RenderStyle()
 
     init(document: ReaderDocument, showingSource: Bool = false) {
         self.document = document

@@ -28,10 +28,15 @@ extension MacReaderSession {
             _ = await DocumentExport.preloadImages(document)
             return try DocumentExport.pdf(document, style: style, pageSize: pageSize)
         }.value
-        guard let pdf = PDFDocument(data: data),
-            let operation = pdf.printOperation(for: printInfo, scalingMode: .pageScaleToFit, autoRotate: true)
+        guard let pdf = PDFDocument(data: data) else { throw DocumentExportError.cannotCreatePDF }
+        let operation = try printOperation(pdf, title: title, info: printInfo)
+        operation.runModal(for: window, delegate: nil, didRun: nil, contextInfo: nil)
+    }
+
+    static func printOperation(_ pdf: PDFDocument, title: String, info: NSPrintInfo) throws -> NSPrintOperation {
+        guard let operation = pdf.printOperation(for: info, scalingMode: .pageScaleToFit, autoRotate: true)
         else { throw DocumentExportError.cannotCreatePDF }
         operation.jobTitle = title
-        operation.runModal(for: window, delegate: nil, didRun: nil, contextInfo: nil)
+        return operation
     }
 }

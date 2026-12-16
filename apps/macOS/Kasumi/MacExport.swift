@@ -1,6 +1,7 @@
 import AppKit
-import KasumiMarkdown
+@_spi(KasumiApp) import KasumiMarkdown
 import Observation
+import PDFKit
 import SwiftUI
 
 extension MacReaderSession {
@@ -8,65 +9,108 @@ extension MacReaderSession {
         document.previewIsCurrent && !outputInProgress && source.pendingText == nil
     }
 
-    /// The parse an export renders, or nil while a reload or edit is still being parsed.
-    private var exportableDocument: MarkdownDocument? {
-        guard document.previewIsCurrent, source.pendingText == nil else { return nil }
-        return document.snapshot?.parsed
-    }
-
     func showExport() {
-        guard canExport, exportableDocument != nil, let window, window.attachedSheet == nil else { return }
+        guard canExport, document.snapshot != nil, let window, window.attachedSheet == nil else { return }
         outputInProgress = true
-        // Resolve the document when rendering starts: an external save can
-        // reload the reader while the sheet or its save panel is open.
-        let job = MacExportJob(
-            currentDocument: { [weak self] in self?.exportableDocument },
-            currentTitle: { [weak self] in self?.document.title ?? "" },
-            currentStyle: { self.style }
-        ) { [weak self] in
-            self?.outputInProgress = false
-        }
-        job.present(for: window)
+        MacExportJob(session: self).present(for: window)
     }
 }
 
 @MainActor @Observable
-private final class MacExportJob: NSObject {
+final class MacExportJob: NSObject, @MainActor PDFViewDelegate {
+    let session: MacReaderSession
+    private(set) var preview: MacExportPreview?
+    private(set) var previewError: String?
+    private(set) var printing = false
+    @ObservationIgnored private var generation: Task<ExportContent, Error>?
+    @ObservationIgnored private var generationID = UUID()
+
+    init(session: MacReaderSession) { self.session = session }
+
+    func request(for configuration: MacExportConfiguration) -> MacExportRequest? {
+        guard session.document.previewIsCurrent, session.source.pendingText == nil,
+            let snapshot = session.document.snapshot
+        else { return nil }
+        return MacExportRequest(
+            revision: snapshot.revision, title: session.document.title,
+            style: configuration.resolvedStyle(session.style), configuration: configuration)
+    }
+
+    func refresh(_ request: MacExportRequest?) async {
+        guard !closed, !Task.isCancelled else { return }
+        let id = UUID()
+        generationID = id
+        generation?.cancel()
+        previewError = nil
+        error = nil
+        guard let request, preview?.request != request else { return }
+        do {
+            try await Task.sleep(for: .milliseconds(240))
+            _ = await generation?.result
+            try Task.checkCancellation()
+            guard !closed, id == generationID, self.request(for: request.configuration) == request,
+                let document = session.document.snapshot?.parsed
+            else { return }
+            let task = Task.detached(priority: .userInitiated) { try await request.render(document) }
+            generation = task
+            let content = try await withTaskCancellationHandler {
+                try await task.value
+            } onCancel: {
+                task.cancel()
+            }
+            guard !closed, id == generationID, !Task.isCancelled else { return }
+            preview = try MacExportPreview(request: request, content: content)
+            generation = nil
+        } catch {
+            guard !closed, id == generationID, !Task.isCancelled else { return }
+            generation = nil
+            previewError = error.localizedDescription
+        }
+    }
+
+    func pdfViewWillClick(onLink sender: PDFView, with url: URL) {
+        session.openLink(url)
+    }
+
+    func printPreview(_ preview: MacExportPreview) {
+        guard !busy, !closed, let sheet, let pdf = preview.pdf,
+            request(for: preview.request.configuration) == preview.request
+        else { return }
+        do {
+            let info = NSPrintInfo.shared.copy() as! NSPrintInfo
+            info.paperSize = preview.request.configuration.paper.size
+            let operation = try MacReaderSession.printOperation(pdf, title: preview.request.title, info: info)
+            printing = true
+            operation.runModal(
+                for: sheet, delegate: self, didRun: #selector(printEnded(_:success:context:)), contextInfo: nil)
+        } catch { self.error = error.localizedDescription }
+    }
+
+    @objc private func printEnded(_ operation: NSPrintOperation, success: Bool, context: UnsafeMutableRawPointer?) {
+        printing = false
+    }
+
     private(set) var choosingDestination = false
     private(set) var rendering = false
-    var busy: Bool { choosingDestination || rendering }
+    var busy: Bool { choosingDestination || rendering || printing }
     private(set) var cancelling = false
     private(set) var progress: DocumentExportProgress?
     private(set) var error: String?
 
-    private let currentDocument: () -> MarkdownDocument?
-    private let currentTitle: () -> String
-    private let currentStyle: () -> RenderStyle
-    private let releaseOutput: () -> Void
     @ObservationIgnored private weak var sheet: NSWindow?
     @ObservationIgnored private var panel: NSSavePanel?
     @ObservationIgnored private var worker: Task<Void, Error>?
     @ObservationIgnored private var closed = false
     @ObservationIgnored private var dismissAfterDestination = false
 
-    var documentIsCurrent: Bool { currentDocument() != nil }
-
-    init(
-        currentDocument: @escaping () -> MarkdownDocument?, currentTitle: @escaping () -> String,
-        currentStyle: @escaping () -> RenderStyle, releaseOutput: @escaping () -> Void
-    ) {
-        self.currentDocument = currentDocument
-        self.currentTitle = currentTitle
-        self.currentStyle = currentStyle
-        self.releaseOutput = releaseOutput
-    }
-
     func present(for window: NSWindow) {
-        let view = MacExportSheet(job: self, options: ReaderExportOptions(style: currentStyle()))
+        let view = MacExportSheet(job: self)
         let host = NSHostingController(rootView: view)
-        host.sizingOptions = .preferredContentSize
+        host.sizingOptions = [.minSize]
         let sheet = NSWindow(contentViewController: host)
-        sheet.styleMask = [.titled]
+        sheet.styleMask = [.titled, .resizable]
+        let screen = window.screen?.visibleFrame.size ?? CGSize(width: 1200, height: 900)
+        sheet.setContentSize(CGSize(width: min(1000, screen.width - 80), height: min(720, screen.height - 120)))
         sheet.title = "Export"
         self.sheet = sheet
         NotificationCenter.default.addObserver(
@@ -74,12 +118,13 @@ private final class MacExportJob: NSObject {
         window.beginSheet(sheet) { _ in self.sheetDidEnd() }
     }
 
-    func chooseDestination(options: ReaderExportOptions) {
+    func chooseDestination(_ preview: MacExportPreview, onSuccess: @escaping () -> Void) {
+        let options = preview.request.configuration
         guard !busy, !closed, let sheet else { return }
         choosingDestination = true
         let panel = NSSavePanel()
         panel.allowedContentTypes = [options.format.contentType]
-        panel.nameFieldStringValue = options.format.filename(for: currentTitle())
+        panel.nameFieldStringValue = options.format.filename(for: preview.request.title)
         panel.canCreateDirectories = true
         self.panel = panel
         panel.beginSheetModal(for: sheet) { [weak self] response in
@@ -90,26 +135,39 @@ private final class MacExportJob: NSObject {
             if self.dismissAfterDestination {
                 self.dismiss()
             } else if response == .OK, let url {
-                self.start(options: options, to: url)
+                self.start(preview, to: url, onSuccess: onSuccess)
             }
         }
     }
 
-    private func start(options: ReaderExportOptions, to url: URL) {
+    private func start(_ preview: MacExportPreview, to url: URL, onSuccess: @escaping () -> Void) {
+        let options = preview.request.configuration
         progress = nil
-        guard let document = currentDocument() else {
+        guard request(for: options) == preview.request, let document = session.document.snapshot?.parsed else {
             error = String(localized: "The document changed before export began. Try again once it has updated.")
             return
         }
         rendering = true
         error = nil
-        let title = currentTitle()
-        let style = currentStyle()
-        let (updates, continuation) = AsyncStream<DocumentExportProgress>.makeStream(bufferingPolicy: .bufferingNewest(1))
-        let worker = Task.detached(priority: .userInitiated) { [document, title, style] in
+        let style = preview.request.style
+        let content = preview.content
+        let (updates, continuation) = AsyncStream<DocumentExportProgress>.makeStream(
+            bufferingPolicy: .bufferingNewest(1))
+        let worker = Task.detached(priority: .userInitiated) {
             defer { continuation.finish() }
-            try await options.write(document, title: title, style: style, to: url) { progress in
-                continuation.yield(progress)
+            try Task.checkCancellation()
+            switch content {
+            case .pdf(let data):
+                try DocumentExport.writePDF(data, to: url) { continuation.yield($0) }
+            case .image:
+                // A save panel may outlive the remote image cache entries used for preview.
+                await DocumentExport.preloadImages(document)
+                try Task.checkCancellation()
+                try DocumentExport.writeImage(
+                    document, style: style, width: options.width, options: options.imageOptions, to: url
+                ) {
+                    continuation.yield($0)
+                }
             }
         }
         self.worker = worker
@@ -123,7 +181,9 @@ private final class MacExportJob: NSObject {
                 releaseOutput()
             } else {
                 switch result {
-                case .success: dismiss()
+                case .success:
+                    onSuccess()
+                    dismiss()
                 case .failure(let failure):
                     if !worker.isCancelled, !(failure is CancellationError) { error = failure.localizedDescription }
                 }
@@ -159,140 +219,19 @@ private final class MacExportJob: NSObject {
     private func sheetDidEnd() {
         guard !closed else { return }
         closed = true
+        generation?.cancel()
         NotificationCenter.default.removeObserver(self)
         panel?.cancel(nil)
         panel = nil
         // The document stays locked until the detached worker has stopped.
         if let worker { worker.cancel() } else { releaseOutput() }
     }
-}
 
-private struct MacExportSheet: View {
-    let job: MacExportJob
-    @State var options: ReaderExportOptions
-
-    var body: some View {
-        VStack(spacing: 0) {
-            Form {
-                Section {
-                    Picker("Format", selection: $options.format) {
-                        ForEach(ReaderExportFormat.allCases) { Text($0.label).tag($0) }
-                    }
-                    if options.format == .pdf {
-                        Picker("Paper Size", selection: $options.paper) {
-                            ForEach(PaperPreset.allCases) { Text(verbatim: $0.label).tag($0) }
-                        }
-                        Picker("Margins", selection: $options.margins) {
-                            ForEach(MarginPreset.allCases) { Text($0.label).tag($0) }
-                        }
-                        Toggle("Page Numbers", isOn: $options.pageNumbers)
-                    } else {
-                        MacExportSlider(
-                            "Layout Width", value: $options.width, in: ReaderExportOptions.widthRange,
-                            step: ReaderExportOptions.widthStep
-                        ) { Text("\(Int($0)) pt") }
-                        Picker("Resolution", selection: $options.scale) {
-                            ForEach(ReaderExportOptions.scales, id: \.self) { scale in Text("\(Int(scale))×").tag(scale) }
-                        }
-                        .pickerStyle(.segmented)
-                        if options.format == .jpg {
-                            MacExportSlider(
-                                "JPG Quality", value: $options.quality, in: ReaderExportOptions.qualityRange,
-                                step: ReaderExportOptions.qualityStep
-                            ) { Text($0, format: .percent.precision(.fractionLength(0))) }
-                        }
-                    }
-                    MacExportSlider(
-                        "Font Size", value: options.format == .pdf ? $options.pdfFontSize : $options.imageFontSize,
-                        in: ReaderExportOptions.fontSizeRange, step: 1
-                    ) { Text("\(Int($0)) pt") }
-                } footer: {
-                    Text(options.format.footer)
-                }
-                .disabled(job.busy)
-            }
-            .formStyle(.grouped)
-            .scrollDisabled(true)
-            .fixedSize(horizontal: false, vertical: true)
-
-            if let error = job.error {
-                Text(error)
-                    .foregroundStyle(.red)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 20)
-            }
-            HStack {
-                if job.rendering { progressView }
-                Spacer()
-                // While rendering, Cancel stops the export and keeps the sheet open.
-                Button("Cancel") { job.cancelOrDismiss() }
-                    .keyboardShortcut(.cancelAction)
-                    .disabled(job.cancelling || job.choosingDestination)
-                Button("Export…") { job.chooseDestination(options: options) }
-                    .keyboardShortcut(.defaultAction)
-                    .disabled(job.busy || !job.documentIsCurrent)
-            }
-            .controlSize(.large)
-            .padding(.horizontal, 20)
-            .padding(.top, 12)
-            .padding(.bottom, 20)
-        }
-        .frame(width: 460)
-    }
-
-    @ViewBuilder private var progressView: some View {
-        if job.cancelling {
-            ProgressView("Cancelling…")
-        } else {
-            switch job.progress {
-            case nil: ProgressView("Loading Images…")
-            case .layingOut: ProgressView("Laying Out…")
-            case .rendering(let completed, let total):
-                ProgressView(value: Double(completed), total: Double(total)) {
-                    Text("Rendering \(completed) of \(total)…")
-                }
-            case .encoding: ProgressView("Writing File…")
-            }
-        }
-    }
-}
-
-/// A slider row whose value snaps to `step` without drawing tick marks.
-private struct MacExportSlider: View {
-    let title: LocalizedStringKey
-    @Binding var value: Double
-    let range: ClosedRange<Double>
-    let step: Double
-    let valueLabel: (Double) -> Text
-
-    init(
-        _ title: LocalizedStringKey, value: Binding<Double>, in range: ClosedRange<Double>, step: Double,
-        valueLabel: @escaping (Double) -> Text
-    ) {
-        self.title = title
-        _value = value
-        self.range = range
-        self.step = step
-        self.valueLabel = valueLabel
-    }
-
-    var body: some View {
-        LabeledContent(title) {
-            HStack {
-                Slider(
-                    value: Binding(
-                        get: { value },
-                        set: { value = min(range.upperBound, range.lowerBound + ((($0 - range.lowerBound) / step).rounded() * step)) }),
-                    in: range
-                )
-                .labelsHidden()
-                .accessibilityLabel(Text(title))
-                .accessibilityValue(valueLabel(value))
-                .frame(width: 180)
-                valueLabel(value)
-                    .monospacedDigit()
-                    .frame(minWidth: 48, alignment: .trailing)
-            }
+    private func releaseOutput() {
+        let pending = generation
+        Task {
+            _ = await pending?.result
+            session.outputInProgress = false
         }
     }
 }

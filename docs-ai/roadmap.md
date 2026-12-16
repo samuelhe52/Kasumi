@@ -42,7 +42,8 @@ or is reordered; record the work itself in a numbered entry.
 
    [Mac Export and Copy Document As](008-reader-export/003-mac-export-and-copy.md) are
    in the menu bar and the [command panel](011-mac-app/012-command-panel.md).
-   Mac and iOS share PDF, long PNG, and long JPG options.
+   Both apps export PDF, long PNG, and long JPG. The Mac adds presets and a live
+   preview; see the [export redesign](008-reader-export/004-mac-export-redesign.md).
 
 ## Non-blocking Reader 1 follow-ups
 

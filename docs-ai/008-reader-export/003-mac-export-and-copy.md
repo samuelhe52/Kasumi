@@ -8,6 +8,8 @@ menu bar, without adding toolbar controls or RTF.
 
 ## Change
 
+The export form, shared options and rendering flow below are superseded by [004](004-mac-export-redesign.md). The save-panel ordering, output lock, File ▸ Print… and Copy Document As still apply.
+
 - **File ▸ Export…** and **File ▸ Print…** require a current preview, no pending
   Source edit, and no other output job. The export form is an AppKit document
   sheet. Its save panel chooses a destination before the worker starts. The

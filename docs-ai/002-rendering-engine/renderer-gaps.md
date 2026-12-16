@@ -63,6 +63,7 @@ that fixes it; add one when a limitation is found and not fixed.
   orphan control covers top-level prose only; list items, quotes and
   footnotes can still split one line from the rest. See
   [page breaks](033-headings-code-tabs-and-page-breaks.md).
+  Two-column PDFs keep wide content within one column and do not balance the last page.
   PDFs preserve resolvable links and internal destinations.
   See [PDF links](026-pdf-links.md).
   Long PNG/JPG require a complete bitmap, bounded by a configurable 128 MiB raw

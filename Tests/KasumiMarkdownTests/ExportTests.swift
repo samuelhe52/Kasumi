@@ -4,7 +4,7 @@ import ImageIO
 import PDFKit
 import Testing
 
-@testable import KasumiMarkdown
+@_spi(KasumiApp) @testable import KasumiMarkdown
 
 #if canImport(AppKit)
     import AppKit
@@ -300,6 +300,26 @@ fileprivate struct PaginationSnapshot: Decodable {
         }
         #expect(try Data(contentsOf: output) == original)
         #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path) == ["keep.png"])
+    }
+
+    @Test func cancellingPreviewPDFSavePreservesDestination() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let output = folder.appendingPathComponent("keep.pdf")
+        let original = Data("original".utf8)
+        try original.write(to: output)
+        let preview = try DocumentExport.pdf(MarkdownDocument(markdown: "Replacement"), style: RenderStyle())
+        let task = Task.detached {
+            try DocumentExport.writePDF(preview, to: output) { progress in
+                if progress == .encoding { withUnsafeCurrentTask { $0?.cancel() } }
+            }
+        }
+        await #expect(throws: CancellationError.self) { try await task.value }
+        #expect(try Data(contentsOf: output) == original)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path) == ["keep.pdf"])
+        try DocumentExport.writePDF(preview, to: output)
+        #expect(try Data(contentsOf: output) == preview)
     }
 
     @Test(arguments: [true, false])

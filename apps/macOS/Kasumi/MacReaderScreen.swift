@@ -23,7 +23,7 @@ struct MacReaderScreen: View {
     var body: some View {
         let style = self.style
         MacWorkspace(
-            reader: MacReadingPane(session: session, style: style, layoutRevision: fonts.revision, openLink: openLink),
+            reader: MacReadingPane(session: session, style: style, layoutRevision: fonts.revision),
             source: MacSourceEditor(
                 document: document, controller: session.source, style: style, undoManager: undoManager),
             showingSource: session.showingSource
@@ -37,12 +37,10 @@ struct MacReaderScreen: View {
             if current { session.previewBecameCurrent() }
         }
     }
+}
 
-    private func openFile(_ url: URL, fragment: String? = nil) {
-        (NSDocumentController.shared as? MacDocumentController)?.open(url, from: session.window, fragment: fragment)
-    }
-
-    private func openLink(_ url: URL) {
+extension MacReaderSession {
+    func openLink(_ url: URL) {
         let type = UTType(filenameExtension: url.pathExtension)
         // File APIs ignore a remote host and would read the local path instead.
         let isLocal = url.isFileURL && ["", "localhost"].contains(url.host()?.lowercased() ?? "")
@@ -50,7 +48,10 @@ struct MacReaderScreen: View {
             var components = URLComponents(url: url, resolvingAgainstBaseURL: true)
             components?.fragment = nil
             components?.query = nil
-            if let documentURL = components?.url { openFile(documentURL, fragment: url.fragment) }
+            if let documentURL = components?.url {
+                (NSDocumentController.shared as? MacDocumentController)?.open(
+                    documentURL, from: window, fragment: url.fragment)
+            }
         } else if ["http", "https", "mailto"].contains(url.scheme?.lowercased()) {
             NSWorkspace.shared.open(url)
         } else {
@@ -135,7 +136,6 @@ private struct MacReadingPane: View {
     @Bindable var session: MacReaderSession
     let style: RenderStyle
     let layoutRevision: Int
-    let openLink: (URL) -> Void
 
     var body: some View {
         MarkdownReaderScope { proxy in
@@ -157,7 +157,7 @@ private struct MacReadingPane: View {
             .onMarkdownFirstLayout { [weak session] in
                 (session?.window?.windowController as? MacDocumentWindowController)?.readerDidLayOut()
             }
-            .onMarkdownLink(openLink)
+            .onMarkdownLink(session.openLink)
             .onMarkdownPositionChange { anchor, heading in
                 session.readerMoved(to: anchor, heading: heading)
             }
