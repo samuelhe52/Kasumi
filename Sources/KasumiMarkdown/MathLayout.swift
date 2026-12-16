@@ -138,18 +138,58 @@ fileprivate final class MathLayoutEngine {
         return result
     }
 
-    private func glyph(_ value: String, size: CGFloat, minimumHeight: CGFloat = 0, centered: Bool = false) -> MathBox {
+    private func glyph(
+        _ value: String, size: CGFloat, minimumHeight: CGFloat = 0, centered: Bool = false,
+        enclosureHeight: CGFloat? = nil
+    ) -> MathBox {
         guard !value.isEmpty else { return MathBox() }
         let font = MathFont.font(size: size, face: options.font)
         let units = Array(value.utf16)
         guard units.count == 1 else { return text(value, size: size) }
         var g: CGGlyph = 0
         guard CTFontGetGlyphsForCharacters(font, units, &g, 1) else { return text(value, size: size) }
-        if let variant = MathFont.verticalVariant(
+        let variant = MathFont.verticalVariant(
             glyph: g, minimumHeight: minimumHeight, size: size, face: options.font)
+        if let enclosureHeight, (variant?.advance ?? 0) < minimumHeight,
+            let assembly = MathFont.verticalAssembly(glyph: g, size: size, face: options.font),
+            let fit = assembly.fit(height: enclosureHeight)
         {
-            g = variant.glyph
+            var box = MathBox(italicCorrection: assembly.italicCorrection)
+            var ink = CGRect.null
+            var y: CGFloat = 0
+            for part in assembly.parts {
+                let count = part.extender ? fit.repetitions : 1
+                guard count > 0 else { continue }
+                var glyph = part.glyph
+                var advance = CGSize.zero
+                CTFontGetAdvancesForGlyphs(font, .horizontal, &glyph, &advance, 1)
+                box.width = max(box.width, advance.width)
+                // Measure an entire run of identical extenders at once.
+                var bounds = CTFontGetBoundingRectsForGlyphs(font, .horizontal, &glyph, nil, 1)
+                let step = part.advance - fit.overlap
+                bounds.size.height += CGFloat(count - 1) * step
+                ink = ink.union(bounds.offsetBy(dx: 0, dy: y))
+                y += CGFloat(count) * step
+            }
+            // Parts share a horizontal origin by design. Center the complete
+            // ink bounds, not individual pieces or their nominal advances.
+            let dx = max(0, -ink.minX)
+            let dy = MathFont.metrics(size: size, face: options.font).axisHeight - ink.midY
+            box.width = max(box.width, ink.maxX) + dx
+            box.ascent = max(0, ink.maxY + dy)
+            box.descent = max(0, -ink.minY - dy)
+            box.drawings.reserveCapacity(fit.glyphCount)
+            y = dy
+            for part in assembly.parts {
+                let count = part.extender ? fit.repetitions : 1
+                for _ in 0..<count {
+                    box.drawings.append(.glyph(font, part.glyph, CGPoint(x: dx, y: y)))
+                    y += part.advance - fit.overlap
+                }
+            }
+            return box
         }
+        g = variant?.glyph ?? g
         var advance = CGSize.zero
         CTFontGetAdvancesForGlyphs(font, .horizontal, &g, &advance, 1)
         let bounds = CTFontGetBoundingRectsForGlyphs(font, .horizontal, &g, nil, 1)
@@ -436,9 +476,14 @@ fileprivate final class MathLayoutEngine {
 
     private func enclose(_ body: MathBox, left: String, right: String, size: CGFloat) -> MathBox {
         let axis = MathFont.metrics(size: size, face: options.font).axisHeight
-        let height = max(body.ascent - axis, body.descent + axis) * 2 * 0.901
-        let l = glyph(left, size: size, minimumHeight: height, centered: true)
-        let r = glyph(right, size: size, minimumHeight: height, centered: true)
+        // Keep the reference delimiter factor for ready-made variants. Once
+        // those run out, an assembly can cover the full symmetric extent.
+        let height = max(body.ascent - axis, body.descent + axis) * 2
+        func delimiter(_ value: String) -> MathBox {
+            glyph(value, size: size, minimumHeight: height * 0.901, centered: true, enclosureHeight: height)
+        }
+        let l = delimiter(left)
+        let r = delimiter(right)
         var result = MathBox()
         result.add(l, x: 0)
         result.add(body, x: l.width)

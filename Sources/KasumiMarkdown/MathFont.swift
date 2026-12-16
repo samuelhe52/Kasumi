@@ -46,6 +46,14 @@ enum MathFont {
         return MathGlyphVariant(glyph: chosen.glyph, advance: CGFloat(chosen.advance) * scale)
     }
 
+    static func verticalAssembly(
+        glyph: CGGlyph, size: CGFloat, face: MathFontChoice = .newCMRegular
+    ) -> MathGlyphAssembly? {
+        guard size.isFinite, size > 0 else { return nil }
+        let asset = asset(for: face)
+        return asset.table.verticalAssembly(glyph: glyph, scale: size / CGFloat(asset.unitsPerEm))
+    }
+
     static func horizontalVariant(
         glyph: CGGlyph, minimumWidth: CGFloat, size: CGFloat, face: MathFontChoice = .newCMRegular
     ) -> MathGlyphVariant? {
@@ -138,6 +146,49 @@ struct MathGlyphVariant: Sendable {
     let glyph: CGGlyph
     /// Font-declared size in the direction of extension, in points.
     let advance: CGFloat
+}
+
+/// Bottom-to-top parts in points. Keep extenders compressed until painting
+/// positions are emitted, even for very tall expressions.
+struct MathGlyphAssembly: Sendable {
+    struct Part: Sendable {
+        let glyph: CGGlyph
+        let advance: CGFloat
+        let extender: Bool
+    }
+
+    let parts: [Part]
+    let italicCorrection: CGFloat
+    let minimumOverlap: CGFloat
+    let maximumOverlap: CGFloat
+
+    func fit(height: CGFloat) -> (repetitions: Int, overlap: CGFloat, glyphCount: Int)? {
+        guard height.isFinite, height > 0 else { return nil }
+        // With minimum overlap, every extra part adds advance − overlap.
+        // There is one fewer join than parts, hence the initial overlap.
+        var fixed = minimumOverlap
+        var growth: CGFloat = 0
+        var extenders = 0
+        for part in parts {
+            if part.extender {
+                growth += part.advance - minimumOverlap
+                extenders += 1
+            } else {
+                fixed += part.advance - minimumOverlap
+            }
+        }
+        // Repeat every extender equally so a brace's cusp stays on the axis.
+        // Bound expansion before converting an untrusted height to Int.
+        let fixedCount = parts.count - extenders
+        guard growth > 0 else { return nil }
+        let repeats = max(0, ceil((height - fixed) / growth))
+        guard repeats <= CGFloat((Int(UInt16.max) - fixedCount) / extenders) else { return nil }
+        let count = fixedCount + Int(repeats) * extenders
+        guard count > 0 else { return nil }
+        let excess = fixed + repeats * growth - height
+        let overlap = minimumOverlap + excess / CGFloat(max(1, count - 1))
+        return (Int(repeats), min(maximumOverlap, max(minimumOverlap, overlap)), count)
+    }
 }
 
 /// OpenType MATH constants scaled from design units to points. Percent fields
@@ -238,15 +289,20 @@ struct OpenTypeMathTable: Sendable {
         return u16(constants + offset) ?? 0
     }
 
-    func variants(glyph: CGGlyph, vertical: Bool) -> [(glyph: CGGlyph, advance: UInt16)] {
+    private func construction(glyph: CGGlyph, vertical: Bool) -> (base: Int, construction: Int)? {
         guard let base = offset(at: 8, from: 0),
             let coverage = offset(at: base + (vertical ? 2 : 4), from: base),
             let index = coverageIndex(glyph: glyph, at: coverage),
             let verticalCount = u16(base + 6), let horizontalCount = u16(base + 8),
             index < Int(vertical ? verticalCount : horizontalCount)
-        else { return [] }
+        else { return nil }
         let entry = base + 10 + (vertical ? 0 : Int(verticalCount) * 2) + index * 2
-        guard let construction = offset(at: entry, from: base),
+        guard let construction = offset(at: entry, from: base) else { return nil }
+        return (base, construction)
+    }
+
+    func variants(glyph: CGGlyph, vertical: Bool) -> [(glyph: CGGlyph, advance: UInt16)] {
+        guard let construction = construction(glyph: glyph, vertical: vertical)?.construction,
             let count = u16(construction + 2),
             hasBytes(at: construction + 4, count: Int(count) * 4)
         else { return [] }
@@ -260,6 +316,33 @@ struct OpenTypeMathTable: Sendable {
         // The spec orders variant records by advance; sorting also makes a
         // damaged ordering harmless rather than selecting an undersized glyph.
         return result.sorted { $0.1 < $1.1 }
+    }
+
+    func verticalAssembly(glyph: CGGlyph, scale: CGFloat) -> MathGlyphAssembly? {
+        guard let (base, construction) = construction(glyph: glyph, vertical: true),
+            let minimum = u16(base), let assembly = offset(at: construction, from: construction),
+            let correction = u16(assembly), let count = u16(assembly + 4), count > 0,
+            hasBytes(at: assembly + 6, count: Int(count) * 10)
+        else { return nil }
+        var parts: [MathGlyphAssembly.Part] = []
+        parts.reserveCapacity(Int(count))
+        var maximum = UInt16.max
+        for index in 0..<Int(count) {
+            let cursor = assembly + 6 + index * 10
+            guard let glyph = u16(cursor), glyph != 0, let start = u16(cursor + 2), let end = u16(cursor + 4),
+                let advance = u16(cursor + 6), advance > 0, let flags = u16(cursor + 8)
+            else { return nil }
+            let extender = flags & 1 != 0
+            // Use a common overlap no longer than either connector at any
+            // join. An extender can also join another copy of itself.
+            if index > 0 || extender { maximum = min(maximum, start, advance) }
+            if index + 1 < Int(count) || extender { maximum = min(maximum, end, advance) }
+            parts.append(.init(glyph: glyph, advance: CGFloat(advance) * scale, extender: extender))
+        }
+        guard maximum >= minimum else { return nil }
+        return MathGlyphAssembly(
+            parts: parts, italicCorrection: CGFloat(Int16(bitPattern: correction)) * scale,
+            minimumOverlap: CGFloat(minimum) * scale, maximumOverlap: CGFloat(maximum) * scale)
     }
 
     func glyphValue(glyph: CGGlyph, infoOffset: Int) -> Int16? {

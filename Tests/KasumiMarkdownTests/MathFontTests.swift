@@ -40,6 +40,56 @@ import Testing
     #expect(MathFont.verticalVariant(glyph: glyph, minimumHeight: .infinity, size: 20) == nil)
 }
 
+@Test(arguments: MathFontChoice.allCases)
+func tallMatrixDelimitersEncloseAllRowsWithContinuousJoins(face: MathFontChoice) throws {
+    let size: CGFloat = 20
+    let axis = MathFont.metrics(size: size, face: face).axisHeight
+    let rows = #"1&2&3&4\\5&6&7&8\\9&8&7&6\\5&4&3&2"#
+    let font = MathFont.font(size: size, face: face)
+    let matrix = MathTypesetter.layout(
+        "\\begin{matrix}\(rows)\\end{matrix}", size: size, display: true, options: .init(font: face))
+    for (environment, left, right) in [("bmatrix", "⎡⎣", "⎤⎦"), ("pmatrix", "⎛⎝", "⎞⎠"), ("Bmatrix", "⎧⎩", "⎫⎭")] {
+        let source = "\\begin{\(environment)}\(rows)\\end{\(environment)}"
+        let result = MathTypesetter.layout(source, size: size, display: true, options: .init(font: face))
+        #expect(result.diagnostics.isEmpty)
+        let box = result.box
+        let glyphs = box.drawings.compactMap { drawing -> (glyph: CGGlyph, x: CGFloat, ink: CGRect)? in
+            guard case .glyph(let font, var glyph, let point) = drawing else { return nil }
+            let bounds = CTFontGetBoundingRectsForGlyphs(font, .horizontal, &glyph, nil, 1)
+            return (glyph, point.x, bounds.offsetBy(dx: point.x, dy: point.y))
+        }
+        let rightX = try #require(glyphs.map(\.x).max())
+        let cells = glyphs.filter { $0.x > 0 && $0.x < rightX }
+        #expect(cells.count == 16)
+        let body = cells.reduce(CGRect.null) { $0.union($1.ink) }
+        for (x, caps) in [(0, left), (rightX, right)] {
+            let column = glyphs.filter { $0.x == x }.sorted { $0.ink.minY < $1.ink.minY }
+            var expected = [CGGlyph](repeating: 0, count: 2)
+            #expect(CTFontGetGlyphsForCharacters(font, Array(caps.utf16), &expected, 2))
+            #expect(column.last?.glyph == expected[0])
+            #expect(column.first?.glyph == expected[1])
+            let parts = column.map(\.ink)
+            let ink = parts.reduce(CGRect.null) { $0.union($1) }
+            #expect(abs(ink.height - matrix.box.height) < 0.0001)
+            #expect(ink.maxY > body.maxY && ink.minY < body.minY)
+            #expect(ink.minX >= 0 && ink.maxX <= box.width)
+            #expect(abs(ink.midY - axis) < 0.0001)
+            #expect(abs(ink.maxY - box.ascent) < 0.0001)
+            #expect(abs(ink.minY + box.descent) < 0.0001)
+            if environment == "Bmatrix" {
+                let middle = try #require(parts.dropFirst(parts.count / 2).first)
+                #expect(abs(middle.midY - axis) < 0.0001)
+            }
+            for (lower, upper) in zip(parts, parts.dropFirst()) {
+                // The bundled faces specify 20 (NewCM) and 30 (Pagella)
+                // design units of minimum overlap per 1000-unit em.
+                let minimum = size * (face == .pagellaMath ? 0.03 : 0.02)
+                #expect(lower.intersection(upper).height >= minimum - 0.0001)
+            }
+        }
+    }
+}
+
 @Test func malformedMathTablesFailWithoutOutOfBoundsReads() throws {
     let face = MathFont.font(size: 20)
     let original = try #require(CTFontCopyTable(face, CTFontTableTag(0x4D41_5448), []) as Data?)
@@ -56,6 +106,10 @@ import Testing
     let truncated = try #require(OpenTypeMathTable(data: original.prefix(constants + 214)))
     #expect(truncated.constantInt16(at: 12) == 250)
     #expect(truncated.variants(glyph: 9, vertical: true).isEmpty)
+    #expect(truncated.verticalAssembly(glyph: 9, scale: 1) == nil)
+    let parenthesis = try #require(MathFont.verticalAssembly(glyph: 9, size: 20))
+    #expect(parenthesis.fit(height: .greatestFiniteMagnitude) == nil)
+    #expect(parenthesis.fit(height: .infinity) == nil)
     #expect(truncated.glyphValue(glyph: 9, infoOffset: 0) == nil)
 }
 
