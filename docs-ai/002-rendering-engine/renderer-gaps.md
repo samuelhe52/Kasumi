@@ -31,12 +31,12 @@ that fixes it; add one when a limitation is found and not fixed.
   `r`, not rules or paragraph columns. Row spacing such as `\\[4pt]` prints the
   bracketed length, and `\big`-style sizes are ignored. `\(...\)` cannot span lines.
 - Display math: `$$` and `\[` must open a line, and their closers must end one.
-  Otherwise `$$x$$` is inline math and `\[x\]` is bracketed text. Delimiters
-  can pair across list and quote boundaries, so an unclosed `$$` can absorb
-  everything up to the next one. Text indented four or more columns past its
-  container can become a code block after a display. A display indented that far
-  in a list or quote paragraph can stay inline with a stray `#`. See
-  [technical notes](034-technical-notes.md).
+  Otherwise `$$x$$` is inline math and `\[x\]` is bracketed text. An unmatched
+  top-level `$$` can still pair with a later `$$` across blank lines. Consecutive
+  subtraction lines can look like a list, and a single bullet after an
+  unfinished opener can become part of the formula. Quoted reference definitions
+  can hide a display inside their label. See the [two examples
+  awaiting a delimiter decision](036-display-math.md#a-minus-sign-or-a-bullet).
 - Diagrams: rich HTML labels and sequence actor link menus are unsupported.
   Rendered labels support selection and Find. Flowchart and class nodes
   support URL links. See [diagram interactions](027-diagram-interactions.md).

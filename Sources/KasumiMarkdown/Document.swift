@@ -80,9 +80,9 @@ enum DocumentParser {
             return PlainTextParser.parse(source, options: plainTextOptions, baseURL: baseURL)
         }
         let frontMatter = DocumentFrontMatter.extract(source)
-        let extensions = MarkdownExtensions(source: frontMatter.markdown)
-        let hasDisplayMath = extensions.math.values.contains { $0.display }
-        let ast = Markdown.Document(parsing: extensions.markdown)
+        var extensions = MarkdownExtensions(source: frontMatter.markdown)
+        let hasDisplayMath = extensions.hasDisplayMath
+        let ast = extensions.parse()
         var blocks: [DocumentBlock] = []
         var htmlContext = HTMLFragment.Context()
         var containers: [DocumentBlock.Container] = []
@@ -151,15 +151,17 @@ enum DocumentParser {
         }
         func append(
             _ node: any Markup, kind: DocumentBlock.Kind, runs: [InlineRun], level: Int = 0, prefix: String = "",
-            language: String? = nil, alignment: ParagraphAlignment? = nil
+            language: String? = nil, alignment: ParagraphAlignment? = nil, lines: ClosedRange<Int>? = nil
         ) {
             var block = DocumentBlock(
                 id: blocks.count, kind: kind, runs: runs, alignment: alignment, level: level, prefix: prefix,
                 containerID: containerID, language: language)
-            if let r = node.range {
-                let first = extensions.sourceLine(r.lowerBound.line)
-                let last = extensions.sourceLine(r.upperBound.line + 1) - 1
-                block.sourceLines = first...last
+            block.sourceLines =
+                lines
+                ?? node.range.map {
+                    extensions.sourceLine($0.lowerBound.line)...(extensions.sourceLine($0.upperBound.line + 1) - 1)
+                }
+            if let first = block.sourceLines?.lowerBound {
                 block.footnoteLabel = extensions.definitionLabelsByLine[first]
             }
             if extensions.hasMultilineMath, let containerID {
@@ -189,31 +191,51 @@ enum DocumentParser {
                 return
             }
             switch node {
-            case let heading as Heading:
-                if hasDisplayMath, let math = extensions.math[heading.plainText], math.display {
-                    guard !htmlContext.isHidden else { return }
-                    append(
-                        node, kind: .math, runs: [InlineRun(math.text)], level: listDepth, prefix: prefix,
-                        alignment: htmlContext.alignment)
-                    blocks[blocks.count - 1].quoteDepth = quoteDepth
-                    return
-                }
+            case is Paragraph, is Heading:
                 let beganHidden = htmlContext.isHidden
-                let (runs, alignment) = blockRuns(heading)
-                if !beganHidden || !runs.isEmpty {
-                    append(node, kind: .heading, runs: runs, level: heading.level, alignment: alignment)
+                let content = extensions.separatingInlineSpans(in: node, quoteDepth: quoteDepth)
+                let (runs, alignment) = blockRuns(content)
+                if runs.isEmpty, !beganHidden, let heading = node as? Heading {
+                    append(node, kind: .heading, runs: [], level: heading.level, alignment: alignment)
                 }
-            case let paragraph as Paragraph:
-                let (runs, alignment) = blockRuns(paragraph)
-                guard !runs.isEmpty else { return }
-                if runs.count == 1, runs[0].traits.contains(.image) {
-                    append(node, kind: .image, runs: runs, alignment: alignment)
-                    blocks[blocks.count - 1].destination = runs[0].imageSource
-                } else {
-                    append(
-                        node, kind: quoteDepth > 0 ? .quote : .paragraph, runs: runs, level: max(quoteDepth, listDepth),
-                        prefix: prefix, alignment: alignment)
+                var start = 0
+                var first = node.range.map { extensions.sourceLine($0.lowerBound.line) }
+                func prose(until end: Int, before nextLine: Int?) {
+                    guard start < end else { return }
+                    let segment = start == 0 && end == runs.count ? runs : Array(runs[start..<end])
+                    var lines: ClosedRange<Int>?
+                    if let first, let nextLine, first < nextLine { lines = first...(nextLine - 1) }
+                    if end == runs.count, let heading = node as? Heading {
+                        append(
+                            node, kind: .heading, runs: segment, level: heading.level, alignment: alignment, lines: lines)
+                    } else if segment.count == 1, segment[0].traits.contains(.image) {
+                        append(node, kind: .image, runs: segment, alignment: alignment, lines: lines)
+                        blocks[blocks.count - 1].destination = segment[0].imageSource
+                    } else {
+                        append(
+                            node, kind: quoteDepth > 0 ? .quote : .paragraph, runs: segment,
+                            level: max(quoteDepth, listDepth), prefix: start == 0 ? prefix : "",
+                            alignment: alignment, lines: lines)
+                    }
                 }
+                if hasDisplayMath {
+                    // Each standalone marker has at most one soft or hard
+                    // break on either side. Keep all other runs untouched.
+                    func isBreak(_ index: Int) -> Bool {
+                        runs.indices.contains(index) && (runs[index].text == " " || runs[index].text == "\n")
+                    }
+                    for index in runs.indices where runs[index].text.utf8.first == 0xee {
+                        guard let math = extensions.math[runs[index].text], math.display else { continue }
+                        prose(until: isBreak(index - 1) ? index - 1 : index, before: math.sourceLines.lowerBound)
+                        append(
+                            node, kind: .math, runs: [InlineRun(math.text)], level: listDepth,
+                            prefix: index == 0 ? prefix : "", alignment: alignment, lines: math.sourceLines)
+                        blocks[blocks.count - 1].quoteDepth = quoteDepth
+                        start = index + (isBreak(index + 1) ? 2 : 1)
+                        first = math.sourceLines.upperBound + 1
+                    }
+                }
+                prose(until: runs.count, before: node.range.map { extensions.sourceLine($0.upperBound.line + 1) })
             case let code as CodeBlock:
                 let language = code.language?.trimmingCharacters(in: .whitespacesAndNewlines)
                 append(
@@ -259,8 +281,8 @@ enum DocumentParser {
             case let item as ListItem:
                 var marker = prefix
                 let task =
-                    !extensions.displayTasks.isEmpty && item.child(at: 0) is Heading
-                    ? item.range.flatMap { extensions.displayTasks[$0.lowerBound.line] } : nil
+                    item.child(at: 0) is Paragraph
+                    ? item.range.flatMap { extensions.quotedTasks[extensions.sourceLine($0.lowerBound.line)] } : nil
                 if let check = item.checkbox ?? task { marker = check == .checked ? "☑" : "☐" }
                 withContainer(.item(marker: marker, sourceIndent: sourceIndent(for: item))) {
                     for (index, child) in item.children.enumerated() {
@@ -400,6 +422,13 @@ enum DocumentParser {
     ) -> [InlineRun] {
         switch node {
         case let text as Markdown.Text:
+            // Keep standalone markers until the block converter can split
+            // the paragraph or Setext heading. Expand other contexts inline.
+            if text.string.utf8.first == 0xee, extensions.math[text.string]?.display == true,
+                text.parent is Paragraph || text.parent is Heading
+            {
+                return [InlineRun(text.string)]
+            }
             return extensions.textRuns(text.string, traits: traits, destination: destination)
         case let code as InlineCode:
             return [InlineRun(code.code, traits: traits.union([.code]), destination: destination)]

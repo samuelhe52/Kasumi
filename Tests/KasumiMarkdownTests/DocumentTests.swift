@@ -95,11 +95,214 @@ import Testing
     #expect(page.textMap.substring(in: match) == "\nx_i\n")
 }
 
+@Test func displayMathKeepsIndentedParagraphContinuations() {
+    let source = "- before\n      $$x$$\n      after\n\n$$y$$\n    prose\n\n    $$code$$"
+    let blocks = DocumentParser.parse(source).blocks
+    #expect(blocks.map(\.kind) == [.paragraph, .math, .paragraph, .math, .paragraph, .code])
+    #expect(blocks.map(\.text) == ["before", "x", "after", "y", "prose", "$$code$$"])
+    #expect(blocks.prefix(3).allSatisfy { $0.containerID == blocks.first?.containerID })
+}
+
+@Test func displayMathRejectsCrossContainerClosers() {
+    for source in [
+        "> \\[\n> quoted\n\nOutside prose\n\\]",
+        "- $$\n  first\n- second\n  $$",
+        "- > $$\n  > quoted\n\n  outside\n  $$",
+        "Costs $$5\n# Heading\n$$6",
+        "$$\n~~~\n$$\n~~~",
+        "$$\nbefore\n\n> $$",
+        "$$\nbefore\n\n> quoted\n> x$$",
+        "\\[\nbefore\n\n> quoted\n> \\]"
+    ] {
+        #expect(MarkdownExtensions(source: source).math.isEmpty, "\(source)")
+    }
+    let recovered = DocumentParser.parse("> $$\n> unfinished\n\n$$valid$$")
+    #expect(recovered.blocks.map(\.text) == ["$$ unfinished", "valid"])
+    #expect(recovered.blocks.last?.kind == .math)
+}
+
+@Test func displayMathProtectsMarkdownLookingTeX() {
+    let source = "$$\na\n> b\n$$\nafter\n\n> \\[\n> x<y>z\n> =\n> - b\n> \\]\n> next"
+    let blocks = DocumentParser.parse(source).blocks
+    #expect(blocks.map(\.kind) == [.math, .paragraph, .math, .quote])
+    #expect(blocks.map(\.text) == ["\na\n> b\n", "after", "\nx<y>z\n=\n- b\n", "next"])
+    #expect(blocks.map(\.sourceLines) == [1...4, 5...5, 7...11, 12...12])
+}
+
+@Test func displayMathRespectsTablesAndSetextBoundaries() {
+    let source = "before\n$$x$$\n---\n\n$$y$$\nTitle\n===\n\ntext\n$$z$$\na|b\n-|-\nc|d\n$$w$$\nafter"
+    let parsed = DocumentParser.parse(source)
+    #expect(
+        parsed.blocks.map(\.kind) == [
+            .paragraph, .math, .rule, .math, .heading, .paragraph, .math, .table, .math, .paragraph
+        ])
+    // cmark includes the following blank line in the rule and heading.
+    let content = parsed.blocks.filter { $0.kind != .rule && $0.kind != .heading }
+    #expect(content.map(\.sourceLines) == [1...1, 2...2, 5...5, 9...9, 10...10, 11...13, 14...14, 15...15])
+    #expect(parsed.headings.map(\.text) == ["Title"])
+    #expect(parsed.blocks.first { $0.kind == .table }?.rows.count == 2)
+}
+
+@Test func displayMathKeepsSetextTitleContinuations() {
+    let blocks = DocumentParser.parse("$$x$$\n    text $y$\n---\nnext").blocks
+    #expect(blocks.map(\.kind) == [.math, .heading, .paragraph])
+    #expect(blocks.map(\.text) == ["x", "text y", "next"])
+    #expect(blocks.first { $0.kind == .heading }?.runs.last?.traits == [.math])
+    let numbered = DocumentParser.parse("$$x$$\n2. before\nTitle\n===\nnext")
+    #expect(numbered.headings.map(\.text) == ["2. before Title"])
+    #expect(numbered.containers.isEmpty)
+}
+
+@Test func displayMathPreservesQuotedBoundariesAndLiteralAsterisks() {
+    let source = "> - 5*3\n>   $$x$$\n>   2*4\n>   $$y$$\n>   ---\n>   next"
+    let blocks = DocumentParser.parse(source).blocks
+    #expect(blocks.map(\.text) == ["5*3", "x", "2*4", "y", "", "next"])
+    #expect(blocks.map(\.kind) == [.quote, .math, .quote, .math, .rule, .quote])
+    #expect(Set(blocks.map(\.containerID)).count == 1)
+    #expect(blocks.map(\.prefix) == ["•", "", "", "", "", ""])
+}
+
+@Test func displayMathSeparatesOnlyAtActualMarkdownBoundaries() {
+    let list = DocumentParser.parse("1. 5*3\n   $$x*y$$\n  2*4\n1. next").blocks
+    #expect(list.map(\.text) == ["5*3", "x*y", "2*4", "next"])
+    #expect(list.map(\.prefix) == ["1.", "", "", "2."])
+    #expect(list.map(\.level) == [1, 1, 1, 1])
+    let quote = DocumentParser.parse("> 5*3\n> $$x$$\n2*4").blocks
+    #expect(quote.map(\.kind) == [.quote, .math, .quote])
+    #expect(quote.map(\.text) == ["5*3", "x", "2*4"])
+
+    let indented = DocumentParser.parse("- $$x$$\n      $$y$$\n  ---").blocks
+    #expect(indented.map(\.kind) == [.math, .math, .rule])
+    #expect(indented.map(\.text) == ["x", "y", ""])
+    let cr = DocumentParser.parse("$$x$$\r---\rabc").blocks
+    #expect(cr.map(\.kind) == [.math, .rule, .paragraph])
+    #expect(cr.map(\.sourceLines) == [1...1, 2...2, 3...3])
+
+    let linked = DocumentParser.parse("$$x$$\n[ref]: /url\n\n[ref]").blocks
+    #expect(linked.map(\.text) == ["x", "ref"])
+    #expect(linked.last?.runs.first?.destination == "/url")
+}
+
+@Test func displayMathSeparatesConsecutiveTables() {
+    let protected = DocumentParser.parse("a|$|x|$\n-|-\n1|2\n$$x$$\nafter").blocks
+    #expect(protected.map(\.kind) == [.table, .math, .paragraph])
+    #expect(protected.map(\.sourceLines) == [1...3, 4...4, 5...5])
+    let one = DocumentParser.parse("$$x$$\n| --- |\nafter").blocks
+    #expect(one.map(\.kind) == [.math, .paragraph])
+    #expect(one.map(\.text) == ["x", "| — | after"])
+    let blocks = DocumentParser.parse("a|b\n-|-\nx|y\n$$a$$\nc|d\n-|-\n1|2\n$$b$$\nend").blocks
+    #expect(blocks.map(\.kind) == [.table, .math, .table, .math, .paragraph])
+    #expect(blocks.map(\.sourceLines) == [1...3, 4...4, 5...7, 8...8, 9...9])
+    #expect(blocks.map(\.text) == ["", "a", "", "b", "end"])
+}
+
+@Test func displayMathDoesNotReinterpretContinuationSyntax() {
+    let source = "5*3\n$$x$$\n2. 2*4\n\n5*3\n$$y$$\n    > 2*4\n\n5*3\n$$z$$\n    <div>2*4\n$$w$$\nafter"
+    let blocks = DocumentParser.parse(source).blocks
+    #expect(blocks.allSatisfy { $0.containerID == nil })
+    #expect(blocks.filter { $0.kind == .math }.map(\.text) == ["x", "y", "z", "w"])
+    #expect(blocks.filter { $0.kind == .paragraph }.map(\.text) == [
+        "5*3", "2. 2*4", "5*3", "> 2*4", "5*3", "2*4", "after"
+    ])
+}
+
+@Test func displayMathKeepsUnrelatedInlineSubtrees() {
+    let source = "**some\nwords** [a] 5*3\n$$x$$\n2*4\n\n[a]: /url\n\n> _one\n> $$y$$\n> two_"
+    let blocks = DocumentParser.parse(source).blocks
+    #expect(blocks.map(\.text) == ["some words a 5*3", "x", "2*4", "_one", "y", "two_"])
+    #expect(blocks.first?.runs.first?.traits == [.strong])
+    #expect(blocks.first?.runs.first { $0.text == "a" }?.destination == "/url")
+}
+
+@Test func displayMathKeepsCrossingMarkupLiteral() {
+    let image = DocumentParser.parse("![cat\n$$x$$\ndog](a.png)")
+    #expect(image.blocks.map(\.text) == ["![cat", "x", "dog](a.png)"])
+    #expect(image.blocks.map(\.kind) == [.paragraph, .math, .paragraph])
+    let title = DocumentParser.parse("[link](url \"\n$$x$$\n\")")
+    #expect(title.blocks.map(\.text) == ["[link](url “", "x", "“)"])
+    #expect(title.blocks.map(\.sourceLines) == [1...1, 2...2, 3...3])
+    let nested = DocumentParser.parse("> - [link](url \"\n>       $$x$$\n>   \")").blocks
+    #expect(nested.map(\.kind) == [.quote, .math, .quote])
+    #expect(nested.allSatisfy { $0.containerID == nested.first?.containerID })
+    let offset = DocumentParser.parse("[foo]: /url\n[abc\n$$x$$\ndef](url)\n\n[foo\n$$y$$\n](url) test")
+    #expect(offset.blocks.map(\.text) == ["[abc", "x", "def](url)", "[foo", "y", "](url) test"])
+    let emphasis = DocumentParser.parse("[foo]: /url\n_abc\n$$x$$\ndef_")
+    #expect(emphasis.blocks.map(\.text) == ["_abc", "x", "def_"])
+    let source = "~~a\n$$x$$\nb~~\n\n~c\n$$y$$\nd~\n\n[a\n$$z$$\nb](\nhttps://a\n) after"
+    for keep in [true, false] {
+        let blocks = DocumentParser.parse(source, keepLineBreaks: keep).blocks
+        let last = keep ? "b](\nhttps://a\n) after" : "b]( https://a ) after"
+        #expect(blocks.map(\.text) == ["~~a", "x", "b~~", "~c", "y", "d~", "[a", "z", last])
+        #expect(blocks.filter { $0.kind == .math }.count == 3)
+    }
+}
+
+@Test func displayMathAllowsFormattedReferenceDefinitions() {
+    let crossing = DocumentParser.parse("[a\n$$x$$\nb]: /url\n\n[a b]")
+    #expect(crossing.blocks.map(\.text) == ["[a", "x", "b]: /url", "[a b]"])
+    #expect(crossing.blocks.map(\.kind) == [.paragraph, .math, .paragraph, .paragraph])
+    let lazy = DocumentParser.parse("- [a\n$$x$$\nb]: /url").blocks
+    #expect(lazy.map(\.text) == ["[a", "x", "b]: /url"])
+    #expect(lazy.allSatisfy { $0.containerID == lazy.first?.containerID })
+    let ordered = DocumentParser.parse("1. $$x$$\n      [ref]: /url\n\n[ref]")
+    #expect(ordered.blocks.last?.runs.first?.destination == "/url")
+    for (lead, indent) in [("- ", "      "), ("- [x] ", "      "), (">   ", ">     "), ("- before\n\n    ", "      ")] {
+        let literal = DocumentParser.parse(lead + "$$x$$\n\(indent)[Note]: literal\n\(indent)$$y$$")
+        #expect(literal.blocks.suffix(3).map(\.text) == ["x", "[Note]: literal", "y"])
+    }
+    for source in [
+        "$$x$$\n[*foo*]: /url\n\n[*foo*]", "$$x$$\n[ref]: /url\n$$y$$\n---\n\n[ref]",
+        "$$x$$\n[foo\nbar]: /url\n\n[foo bar]", "$$x$$\n[foo\\]]: /url\n\n[foo\\]]"
+    ] {
+        let blocks = DocumentParser.parse(source).blocks
+        #expect(blocks.last?.runs.first?.destination == "/url")
+        #expect(blocks.filter { $0.kind == .paragraph }.count == 1)
+        if source.contains("$$y$$") {
+            #expect(blocks.map(\.kind) == [.math, .math, .rule, .paragraph])
+            #expect(blocks.map(\.sourceLines).prefix(2).elementsEqual([1...1, 3...3]))
+        }
+    }
+}
+
+@Test func displayMathPreservesParagraphRangesBeforeTable() {
+    let blocks = DocumentParser.parse("5*3\n$$x$$\n2*4\na|b\n-|-\nc|d").blocks
+    #expect(blocks.map(\.text) == ["5*3", "x", "2*4", ""])
+    #expect(blocks.map(\.sourceLines) == [1...1, 2...2, 3...3, 4...6])
+}
+
+@Test func displayMathRecoversInsideLaterListItems() {
+    let ordered = DocumentParser.parse("$$\nunfinished\n1. First\n2. Second\n   $$\n   x\n   $$").blocks
+    #expect(ordered.map(\.text) == ["$$ unfinished", "First", "Second", "\nx\n"])
+    #expect(ordered.last?.sourceLines == 5...7)
+    for prefix in ["", "> "] {
+        let source = "$$\nunfinished\n\n- one\n- two\n  $$\n  x\n  $$\n- three"
+        let blocks = DocumentParser.parse(prefix + source.replacingOccurrences(of: "\n", with: "\n" + prefix)).blocks
+        #expect(blocks.map(\.text) == ["$$ unfinished", "one", "two", "\nx\n", "three"])
+        #expect(blocks.filter { $0.kind == .math }.map(\.sourceLines) == [6...8])
+    }
+}
+
+@Test func displayMathClassifiesEachParagraphSegment() {
+    let source =
+        "![one](a.png)\n$$x$$\n![two](b.png)\n\\[y\\]\n[Note]:\n$$z$$\nSee[^a]\n\n[^a]: note\n    $$f$$\n    end"
+    for keep in [false, true] {
+        let blocks = DocumentParser.parse(source, keepLineBreaks: keep).blocks
+        #expect(
+            blocks.map(\.kind) == [
+                .image, .math, .image, .math, .paragraph, .math, .paragraph, .paragraph, .math, .paragraph
+            ])
+        #expect(blocks.compactMap(\.destination) == ["a.png", "b.png"])
+        #expect(blocks.map(\.text) == ["one", "x", "two", "y", "[Note]:", "z", "Seea", "note", "f", "end"])
+        #expect(blocks.suffix(3).map(\.footnoteLabel) == ["a", "a", "a"])
+    }
+}
+
 @Test func displayMathKeepsLazyOrderedListContinuations() {
     let source = #"""
         1. First
           \[
           x
+          - b
           \]
 
         1. Second
@@ -109,6 +312,7 @@ import Testing
     let blocks = DocumentParser.parse(source).blocks
     #expect(blocks.map(\.prefix) == ["1.", "", "2.", "", "3."])
     #expect(blocks.filter { $0.kind == .math }.map(\.level) == [1, 1])
+    #expect(blocks.filter { $0.kind == .math }.first?.text.contains("- b") == true)
 }
 
 @Test func displayMathPreservesLazyContainerBoundaries() {

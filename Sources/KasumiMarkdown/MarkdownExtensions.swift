@@ -2,87 +2,162 @@ import Darwin
 import Foundation
 import Markdown
 
-/// Uses source ranges to protect literal code and HTML before placeholder insertion.
-private struct ExtensionExclusions: MarkupWalker {
+/// Evidence from the unmodified Markdown. Only the opener and closer need
+/// container context. TeX between them can resemble arbitrary Markdown.
+private struct ExtensionContext: MarkupWalker {
     let lineStarts: [Int]
     let source: [UInt8]
     var ranges: [Range<Int>] = []
     var scriptRanges: [Range<Int>] = []
-    var containerStarts: Set<Int> = []
-    var tasks: [Int: (start: Int, checkbox: Checkbox)] = [:]
-    var continuations: [Int: (content: Int, prefix: [UInt8])] = [:]
-    var paragraphContinuations = IndexSet()
-
-    mutating func visitListItem(_ item: ListItem) {
-        if let first = item.child(at: 0) as? Paragraph, let start = offsets(first.range)?.lowerBound {
-            // cmark can leave a checkbox inside a nested quote as paragraph text.
-            var marker = start
-            if item.checkbox != nil {
-                while marker > 0, source[marker - 1] == 32 || source[marker - 1] == 9 { marker -= 1 }
-                marker -= 3
-            }
-            if marker >= 0, marker + 3 < source.count, source[marker] == 91, source[marker + 2] == 93,
-                [32, 88, 120].contains(source[marker + 1]), source[marker + 3] == 32 || source[marker + 3] == 9
-            {
-                var content = marker + 4
-                while content < source.count, source[content] == 32 || source[content] == 9 { content += 1 }
-                if content < source.count, source[content] == 36 || source[content] == 92 {
-                    containerStarts.insert(content)
-                    tasks[content] = (marker, source[marker + 1] == 32 ? .unchecked : .checked)
-                }
-            }
-        }
-        descendInto(item)
-    }
+    var contentStarts = Set<Int>()
+    var containers: [Int: (lines: ClosedRange<Int>, quotes: Int)] = [:]
+    var paragraphEnds: [Int: Int] = [:]
+    var definitionCandidates = IndexSet()
+    var tableRows: [Int: Int] = [:]
+    var tableHeaders = IndexSet()
+    var literalBlocks = IndexSet()
+    var separatedContainers = IndexSet()
+    var quotedTasks: [Int: (start: Int, checkbox: Checkbox)] = [:]
 
     mutating func visitParagraph(_ paragraph: Paragraph) {
-        defer { descendInto(paragraph) }
-        guard let range = paragraph.range else { return }
-        if range.lowerBound.line < range.upperBound.line {
-            paragraphContinuations.insert(integersIn: (range.lowerBound.line + 1)...range.upperBound.line)
-        }
-        guard paragraph.parent is ListItem || paragraph.parent is BlockQuote,
-            let start = byteOffset(range.lowerBound), start < source.count
-        else { return }
-        if source[start] == 36 || source[start] == 92 { containerStarts.insert(start) }
-        guard range.lowerBound.line < range.upperBound.line else { return }
+        recordLines(paragraph)
+        descendInto(paragraph)
+    }
 
-        // Only the original paragraph knows which lazy lines belong to its
-        // containers. Make their prefixes explicit when a display interrupts it.
-        let first = lineStarts[range.lowerBound.line - 1]
-        var end = start
-        if let item = paragraph.parent as? ListItem, item.checkbox != nil,
-            item.range?.lowerBound.line == range.lowerBound.line
-        {
-            while end > first, source[end - 1] == 32 || source[end - 1] == 9 { end -= 1 }
-            end = max(first, end - 3)
+    mutating func visitHeading(_ heading: Heading) {
+        recordLines(heading)
+        descendInto(heading)
+    }
+
+    mutating func visitTable(_ table: Markdown.Table) {
+        // GFM attributes any preceding paragraph to the table's source range.
+        // The first body row, when present, follows the header and delimiter.
+        if let last = table.range?.upperBound.line {
+            let firstRow = table.body.range?.lowerBound.line ?? last + 1
+            if firstRow >= 3 { tableHeaders.insert(firstRow - 2) }
+            if firstRow <= last {
+                for line in firstRow...last { tableRows[line] = last }
+            }
         }
-        let prefix = source[first..<end].map { $0 == 62 || $0 == 9 ? $0 : UInt8(32) }
-        let quotes = prefix.count { $0 == 62 }
-        for line in range.lowerBound.line..<min(range.upperBound.line, lineStarts.count) {
-            let lineStart = lineStarts[line]
-            var pos = lineStart
-            var markers = 0
+        recordLines(table)
+        descendInto(table)
+    }
+
+    private mutating func recordLines(_ block: any Markup) {
+        guard let range = block.range, let start = byteOffset(range.lowerBound) else { return }
+        var ancestor = block.parent
+        var container: ClosedRange<Int>?
+        var quotes = 0
+        while let node = ancestor {
+            if node is BlockQuote { quotes += 1 }
+            if node is BlockQuote || node is OrderedList || node is UnorderedList,
+                let start = node.range?.lowerBound.line, start > 1,
+                ((node is OrderedList || node is UnorderedList) && node.childCount > 1)
+                    || source[lineStarts[start - 2]..<lineStarts[start - 1]].allSatisfy({ [9, 10, 13, 32, 62].contains($0) })
+            {
+                separatedContainers.insert(start)
+            }
+            if container == nil, node is ListItem || node is BlockQuote, let span = node.range {
+                container = span.lowerBound.line...span.upperBound.line
+            }
+            ancestor = node.parent
+        }
+        // Use byte offsets only on the first line. On lazy continuations cmark
+        // reports columns relative to the first line's content indentation.
+        for line in range.lowerBound.line...min(range.upperBound.line, lineStarts.count) {
+            var pos = line == range.lowerBound.line ? start : lineStarts[line - 1]
+            var remaining = pos == start ? 0 : quotes
             while pos < source.count {
-                if source[pos] == 62, markers < quotes { markers += 1 }
-                else if source[pos] != 32 && source[pos] != 9 { break }
+                if source[pos] == 62, remaining > 0 {
+                    remaining -= 1
+                } else if source[pos] != 32 && source[pos] != 9 {
+                    break
+                }
                 pos += 1
             }
-            guard pos < source.count else { continue }
-            if source[pos] == 36 || source[pos] == 92 { containerStarts.insert(pos) }
-            if markers < quotes || pos - lineStart < prefix.count {
-                continuations[lineStart] = (pos, prefix)
+            if !(block is Markdown.Table), range.lowerBound.line < range.upperBound.line {
+                paragraphEnds[line] = range.upperBound.line
             }
+            // cmark leaves the checkbox as text on tasks nested inside quotes.
+            if pos == start, let item = block.parent as? ListItem, item.checkbox == nil,
+                item.range?.lowerBound.line == line, pos + 3 < source.count,
+                source[pos] == 91, source[pos + 2] == 93, [32, 88, 120].contains(source[pos + 1]),
+                source[pos + 3] == 32 || source[pos + 3] == 9
+            {
+                pos += 4
+                while pos < source.count, source[pos] == 32 || source[pos] == 9 { pos += 1 }
+                quotedTasks[pos] = (start, source[start + 1] == 32 ? .unchecked : .checked)
+            }
+            if pos < source.count, source[pos] == 91 {
+                // A definition can be indented by at most three spaces
+                // beyond its container. Deeper lines are continuation text.
+                let prefix = source[lineStarts[line - 1]..<pos]
+                var indent = 0
+                if let item = block.parent as? ListItem, let marker = item.range?.lowerBound,
+                    let offset = byteOffset(marker)
+                {
+                    let digits = source[offset...].prefix { (48...57).contains($0) }
+                    let padding = source[digits.endIndex...].dropFirst().prefix { $0 == 32 || $0 == 9 }
+                    indent = marker.column + digits.count + max(1, padding.count)
+                } else if let quote = prefix.lastIndex(of: 62) {
+                    indent = quote - prefix.startIndex + 2
+                }
+                let column = prefix.reduce(0) { $0 + ($1 == 9 ? 4 - $0 % 4 : 1) }
+                if column <= indent + 3 { definitionCandidates.insert(line) }
+            }
+            if pos < source.count, source[pos] == 36 || source[pos] == 92 {
+                contentStarts.insert(pos)
+            }
+            if let container { containers[line] = (container, quotes) }
         }
+    }
+
+    // The body may parse as several blocks. Only use the container that
+    // owns the opener, ignoring any container introduced by earlier TeX.
+    func permitsDisplay(
+        from opener: Int, to closer: Int, lines: ClosedRange<Int>, consumed: IndexSet
+    ) -> Bool {
+        let first = lines.lowerBound
+        let last = lines.upperBound
+        let outer = containers[first]
+        if let outer, !consumed.contains(outer.lines.lowerBound), !outer.lines.contains(last) {
+            // A lazy continuation of "1. text" may have just two spaces.
+            // A TeX line like "- b" ends the preliminary list early. Accept
+            // only an unbroken run with the same explicit indentation.
+            let indent = source[lineStarts[first - 1]..<opener]
+            guard outer.quotes == 0, first > outer.lines.lowerBound, !indent.isEmpty,
+                indent.allSatisfy({ $0 == 32 || $0 == 9 }),
+                (first + 1...last).allSatisfy({ line in
+                    let end = line < lineStarts.count ? lineStarts[line] : source.count
+                    let body = source[lineStarts[line - 1]..<end]
+                    return body.starts(with: indent) && body.contains { ![9, 10, 13, 32].contains($0) }
+                })
+            else { return false }
+        }
+        // A bare closer can be a lazy continuation of a quote or list
+        // introduced by TeX. Reject a new explicit container or a new
+        // item/quote after a blank line.
+        guard let inner = containers[last], inner.lines.lowerBound > first else { return true }
+        let start = inner.lines.lowerBound
+        let prefix = source[lineStarts[last - 1]..<closer]
+        let quotes = prefix.prefix(while: { $0 == 32 || $0 == 9 || $0 == 62 }).count { $0 == 62 }
+        return start < last && quotes <= (outer?.quotes ?? 0)
+            && !separatedContainers.intersects(integersIn: (first + 1)...last)
     }
 
     mutating func defaultVisit(_ markup: any Markup) {
         if markup.childCount > 0 { descendInto(markup) }
     }
 
-    mutating func visitCodeBlock(_ codeBlock: CodeBlock) { record(codeBlock.range) }
+    mutating func visitCodeBlock(_ codeBlock: CodeBlock) { recordBlock(codeBlock.range) }
     mutating func visitInlineCode(_ inlineCode: InlineCode) { record(inlineCode.range) }
-    mutating func visitHTMLBlock(_ html: HTMLBlock) { record(html.range) }
+    mutating func visitHTMLBlock(_ html: HTMLBlock) { recordBlock(html.range) }
+
+    private mutating func recordBlock(_ range: SourceRange?) {
+        if let range { literalBlocks.insert(integersIn: range.lowerBound.line...range.upperBound.line) }
+        record(range)
+    }
+
     mutating func visitInlineHTML(_ html: InlineHTML) { record(html.range) }
     mutating func visitImage(_ image: Markdown.Image) {
         if let range = offsets(image.range) { scriptRanges.append(range) }
@@ -114,6 +189,71 @@ private struct ExtensionExclusions: MarkupWalker {
     }
 }
 
+/// Find displays absorbed by Markdown syntax after masking TeX, which can
+/// itself look like a list or an underline.
+private struct DisplayBoundaries: MarkupWalker {
+    let markerLines: [String: Int]
+    let displays: IndexSet
+    var before = IndexSet()
+    var visible = IndexSet()
+    var containers: [Int: SourceLocation] = [:]
+
+    mutating func defaultVisit(_ node: any Markup) {
+        if node is ListItem || node is BlockQuote, let range = node.range {
+            let lines = range.lowerBound.line...range.upperBound.line
+            for line in displays[displays.indexRange(in: lines)] {
+                containers[line] = range.lowerBound
+            }
+        }
+        if node.childCount > 0 { descendInto(node) }
+    }
+
+    mutating func visitParagraph(_ paragraph: Paragraph) {
+        if let range = paragraph.range,
+            displays.intersects(integersIn: range.lowerBound.line...range.upperBound.line)
+        {
+            descendInto(paragraph)
+        }
+    }
+
+    mutating func visitText(_ text: Markdown.Text) {
+        if let line = markerLines[text.string] { visible.insert(line) }
+    }
+
+    mutating func visitHeading(_ heading: Heading) {
+        descendInto(heading)
+        // Only separate an underline immediately after a display. If there
+        // is a real title, the converter keeps its inline tree and level.
+        guard heading.childCount > 0,
+            let last = heading.child(at: heading.childCount - 1) as? Markdown.Text,
+            let line = markerLines[last.string]
+        else { return }
+        before.insert(line + 1)
+    }
+
+    mutating func visitTable(_ table: Markdown.Table) {
+        // cmark drops the preceding paragraph's source range and attributes
+        // its lines to the table unless we separate the actual header.
+        guard let range = table.range,
+            displays.intersects(integersIn: range.lowerBound.line...range.upperBound.line)
+        else { return }
+        descendInto(table)
+        let header = (table.body.range?.lowerBound.line ?? range.upperBound.line + 1) - 2
+        // Protecting inline TeX can hide pipes and create a table which
+        // wasn't present in the preliminary tree.
+        if let body = table.body.range, let first = displays.integerGreaterThanOrEqualTo(body.lowerBound.line),
+            first <= body.upperBound.line
+        {
+            before.insert(first)
+        }
+        if displays.contains(header) {
+            before.insert(header + 1)
+        } else if header > range.lowerBound.line, displays.intersects(integersIn: range.lowerBound.line..<header) {
+            before.insert(header)
+        }
+    }
+}
+
 /// Protects math and script syntax before Markdown consumes their delimiters.
 struct MarkdownExtensions {
     struct MathSource {
@@ -121,18 +261,24 @@ struct MarkdownExtensions {
         let display: Bool
         let sourceLines: ClosedRange<Int>
     }
-    let markdown: String
+    private(set) var markdown: String
+    private var separators = IndexSet()
+    private var displayLines: [String: Int] = [:]
+    private var protectedLines: [Substring]?
     let math: [String: MathSource]
     private let scripts: [String: InlineRun]
     let mathPrefix: String
     let definitionLabelsByLine: [Int: String]
     let definitionOrder: [String]
     private let lineOffsets: [(line: Int, offset: Int)]
-    var hasMultilineMath: Bool { !lineOffsets.isEmpty }
-    let displayTasks: [Int: Checkbox]
+    let hasMultilineMath: Bool
+    var hasDisplayMath: Bool { !displayLines.isEmpty }
+    let quotedTasks: [Int: Checkbox]
 
-    /// A multiline expression occupies just one line in the Markdown parser.
-    func sourceLine(_ line: Int) -> Int {
+    /// Multiline expressions collapse to one line. A separator introduced
+    /// at a Markdown boundary shares the next line's source number.
+    func sourceLine(_ parsedLine: Int) -> Int {
+        let line = separators.isEmpty ? parsedLine : parsedLine - separators.count(in: 1..<parsedLine)
         var low = 0
         var high = lineOffsets.count
         while low < high {
@@ -148,7 +294,7 @@ struct MarkdownExtensions {
     private static let footnoteReference = try! NSRegularExpression(pattern: #"\[\^([^\]]+)\]"#)
 
     private static func inlinePattern(prefix: String) -> NSRegularExpression {
-        let pattern = NSRegularExpression.escapedPattern(for: prefix) + #"[0-9]+\uE001|==([^\n=]+)=="#
+        let pattern = NSRegularExpression.escapedPattern(for: prefix) + #" ?[0-9]+\uE001|==([^\n=]+)=="#
         return try! NSRegularExpression(pattern: pattern)
     }
 
@@ -263,7 +409,8 @@ struct MarkdownExtensions {
             definitionLabelsByLine = [:]
             definitionOrder = []
             lineOffsets = []
-            displayTasks = [:]
+            hasMultilineMath = false
+            quotedTasks = [:]
             return
         }
         let initial = Markdown.Document(parsing: source)
@@ -310,11 +457,11 @@ struct MarkdownExtensions {
                 lineStarts.append(index + 1)
             }
         }
-        var exclusions = ExtensionExclusions(lineStarts: lineStarts, source: bytes)
-        exclusions.visit(labels.isEmpty ? initial : Markdown.Document(parsing: prepared))
-        var excluded = exclusions.ranges
+        var context = ExtensionContext(lineStarts: lineStarts, source: bytes)
+        context.visit(labels.isEmpty ? initial : Markdown.Document(parsing: prepared))
+        var excluded = context.ranges
         excluded.sort { $0.lowerBound < $1.lowerBound }
-        let scriptExcluded = exclusions.scriptRanges.sorted { $0.lowerBound < $1.lowerBound }
+        let scriptExcluded = context.scriptRanges.sorted { $0.lowerBound < $1.lowerBound }
         var prefix = Self.defaultMathPrefix
         if found.privateUse {
             while prepared.contains(prefix) { prefix += "." }
@@ -329,43 +476,59 @@ struct MarkdownExtensions {
         var scriptExclusion = 0
         var offsets: [(line: Int, offset: Int)] = []
         var tasks: [Int: Checkbox] = [:]
-        func completePrefix(at start: Int) {
-            guard start >= copied, let continuation = exclusions.continuations[start] else { return }
+        var consumed = IndexSet()
+
+        // A table can absorb a second table with an intervening display.
+        // Its delimiter row then looks like an ordinary row to GFM.
+        func startsTable(at line: Int) -> Bool {
+            if context.tableHeaders.contains(line) { return true }
+            guard line < lineStarts.count, context.tableRows[line] != nil else { return false }
+            let end = line + 1 < lineStarts.count ? lineStarts[line + 1] : bytes.count
+            let delimiter = bytes[lineStarts[line]..<end]
+            return delimiter.contains(124) && delimiter.contains(45)
+                && delimiter.allSatisfy { whitespace($0) || [45, 58, 62, 124].contains($0) }
+        }
+
+        // A reference label can itself contain emphasis. Look at its
+        // source before the inline parser divides it into separate nodes.
+        func startsDefinition(at line: Int) -> Bool {
+            guard context.definitionCandidates.contains(line) else { return false }
+            let end = line < lineStarts.count ? lineStarts[line] : bytes.count
+            let body = bytes[lineStarts[line - 1]..<end].drop { whitespace($0) || $0 == 62 }
+            guard body.first == 91 else { return false }
+            // A CommonMark label can span lines and contain escaped brackets.
+            // Bound the scan by the maximum UTF-8 size of 999 characters.
+            let start = body.startIndex + 1
+            for index in start..<min(bytes.count, start + 4 * 999 + 1) {
+                if bytes[index] == 91, !Self.escaped(index, in: bytes) { return false }
+                if bytes[index] == 93, !Self.escaped(index, in: bytes) {
+                    return index + 1 < bytes.count && bytes[index + 1] == 58
+                }
+            }
+            return false
+        }
+
+        func separate(before sourceLine: Int, at line: Int) {
+            let start = lineStarts[sourceLine - 1]
             output.append(contentsOf: bytes[copied..<start])
-            output.append(contentsOf: continuation.prefix)
-            copied = continuation.content
+            copied = start
+            let prefix = bytes[start...].prefix { $0 == 32 || $0 == 9 || $0 == 62 }
+            if let quote = prefix.lastIndex(of: 62) { output.append(contentsOf: prefix[...quote]) }
+            output.append(bytes[start - 1])
+            offsets.append((line, sourceLine - line - 1))
         }
-        func preserveFollowingProse(at line: Int) {
-            guard line <= lineStarts.count, exclusions.paragraphContinuations.contains(line) else { return }
-            let start = lineStarts[line - 1]
-            completePrefix(at: start)
-            // An ordered marker other than 1 cannot interrupt a paragraph.
-            // After a heading the same bytes would start a list and renumber
-            // later lines. Escape the punctuation only for original prose.
-            var pos = max(copied, start)
-            while pos < bytes.count, bytes[pos] == 32 || bytes[pos] == 9 || bytes[pos] == 62 { pos += 1 }
-            let digits = pos
-            while pos < bytes.count, (48...57).contains(bytes[pos]) { pos += 1 }
-            guard (1...9).contains(pos - digits), pos < bytes.count, bytes[pos] == 46 || bytes[pos] == 41,
-                pos + 1 == bytes.count || whitespace(bytes[pos + 1])
-            else { return }
-            output.append(contentsOf: bytes[copied..<pos])
-            output.append(92)
-            copied = pos
-        }
+
         func insertMarker(endingAt finish: Int, displayLine: Int? = nil) -> String {
-            let marker = prefix + String(tokens.count + scriptTokens.count) + "\u{E001}"
+            // A space keeps a standalone marker from becoming the destination
+            // of a reference definition on the preceding line.
+            let separator = displayLine == nil ? "" : " "
+            let marker = prefix + separator + String(tokens.count + scriptTokens.count) + "\u{E001}"
             var start = cursor
-            if let displayLine, let task = exclusions.tasks[cursor] {
-                // GFM accepts only paragraph text immediately after a checkbox.
-                // Put the block marker in its place and restore the checkbox on the item.
+            if let displayLine, let task = context.quotedTasks[cursor] {
                 start = task.start
                 tasks[displayLine] = task.checkbox
             }
             output.append(contentsOf: bytes[copied..<start])
-            // An ATX heading interrupts both adjacent paragraphs, without blank
-            // lines that would close containers or change Markdown list numbering.
-            if displayLine != nil { output.append(contentsOf: "# ".utf8) }
             output.append(contentsOf: marker.utf8)
             cursor = finish
             copied = finish
@@ -385,7 +548,7 @@ struct MarkdownExtensions {
         // `\[` is also CommonMark's escaped bracket. Only container prefixes
         // can precede a display; let Markdown identify actual list markers.
         func opensLine(_ index: Int) -> Bool {
-            if exclusions.containerStarts.contains(index) { return true }
+            if context.contentStarts.contains(index) { return true }
             var before = index
             while before > 0, index - before < 3, bytes[before - 1] == 32 { before -= 1 }
             return before == 0 || lineBreak(bytes[before - 1])
@@ -395,6 +558,7 @@ struct MarkdownExtensions {
             while after < bytes.count && (bytes[after] == 32 || bytes[after] == 9) { after += 1 }
             return after == bytes.count || lineBreak(bytes[after])
         }
+        var lastTableEnd = 0
         while cursor < bytes.count {
             while exclusion < excluded.count && excluded[exclusion].upperBound <= cursor { exclusion += 1 }
             if exclusion < excluded.count && excluded[exclusion].contains(cursor) {
@@ -493,14 +657,39 @@ struct MarkdownExtensions {
             let finish = closing + width
             let lowerLine = lineNumber(at: cursor)
             let upperLine = lineNumber(at: finish)
-            let line = lowerLine - (offsets.last?.offset ?? 0)
-            if display { completePrefix(at: lineStarts[lowerLine - 1]) }
-            let marker = insertMarker(endingAt: finish, displayLine: display ? line : nil)
-            if display {
-                preserveFollowingProse(at: upperLine + 1)
+            if upperLine > lowerLine {
+                let inBounds =
+                    display
+                    ? context.permitsDisplay(from: cursor, to: closing, lines: lowerLine...upperLine, consumed: consumed)
+                    : upperLine <= (context.paragraphEnds[lowerLine] ?? lowerLine)
+                guard inBounds,
+                    !context.literalBlocks.contains(upperLine),
+                    labels[lowerLine] == labels[upperLine],
+                    !(width == 2 && bytes[cursor] == 36 && opensLine(closing) && !closesLine(finish))
+                else {
+                    cursor += width
+                    continue
+                }
+                consumed.insert(integersIn: (lowerLine + 1)...upperLine)
+            }
+            var line = lowerLine - (offsets.last?.offset ?? 0)
+            if display, lowerLine > lastTableEnd, let end = context.tableRows[lowerLine] {
+                // GFM accepts even pipe-free lines as rows. End the table
+                // once, before the first display in its original body.
+                separate(before: lowerLine, at: line)
+                lastTableEnd = end
+                line += 1
+            }
+            let marker = insertMarker(endingAt: finish, displayLine: display ? lowerLine : nil)
+            if upperLine > lowerLine { offsets.append((line, upperLine - line)) }
+            if display { displayLines[marker] = line }
+            if display, upperLine < lineStarts.count,
+                startsTable(at: upperLine + 1) || startsDefinition(at: upperLine + 1)
+            {
+                lastTableEnd = upperLine
+                separate(before: upperLine + 1, at: line + 1)
                 cursor = copied
             }
-            if upperLine > lowerLine { offsets.append((line, upperLine - line)) }
             tokens[marker] = MathSource(
                 text: String(decoding: bytes[contentStart..<closing], as: UTF8.self), display: display,
                 sourceLines: lowerLine...upperLine)
@@ -510,7 +699,163 @@ struct MarkdownExtensions {
         math = tokens
         scripts = scriptTokens
         lineOffsets = offsets
-        displayTasks = tasks
+        hasMultilineMath = !consumed.isEmpty
+        quotedTasks = tasks
+    }
+
+    mutating func parse() -> Markdown.Document {
+        let tree = Markdown.Document(parsing: markdown)
+        guard hasDisplayMath else { return tree }
+        var boundaries = DisplayBoundaries(markerLines: displayLines, displays: IndexSet(displayLines.values))
+        boundaries.visit(tree)
+        // A multiline reference definition has no node in the tree. Link
+        // titles likewise hide their contents from the inline converter.
+        // Interrupt those constructs only when a marker actually disappeared.
+        let missing = boundaries.displays.subtracting(boundaries.visible)
+        boundaries.before.formUnion(missing)
+        guard !boundaries.before.isEmpty else { return tree }
+
+        let lines = sourceLines
+        // After a paragraph break a lazy continuation can escape its item,
+        // and an over-indented one can become code. Give the marker the
+        // explicit continuation prefix of its innermost container.
+        func continuation(at line: Int) -> String {
+            guard let start = boundaries.containers[line] else { return "" }
+            let source = lines[start.line - 1]
+            let prefix = source.prefix(start.column - 1)
+            var result = String(prefix.map { $0 == ">" || $0 == "\t" ? $0 : " " })
+            let marker = source.dropFirst(prefix.count)
+            if marker.first == ">" { return result + "> " }
+            let width = marker.prefix(while: { $0.isNumber }).count + 1
+            let padding = marker.dropFirst(width).prefix { $0 == " " || $0 == "\t" }
+            result += String(repeating: " ", count: width)
+            result += (1...4).contains(padding.count) ? String(padding) : " "
+            return result
+        }
+
+        var result: [Substring] = []
+        for (index, original) in lines.enumerated() {
+            var line = original
+            if missing.contains(index + 1) {
+                let text = line.drop { $0 == " " || $0 == "\t" || $0 == ">" }
+                line = Substring(continuation(at: index + 1) + text)
+            }
+            if boundaries.before.contains(index + 1) {
+                let prefix = line.prefix { $0 == " " || $0 == "\t" || $0 == ">" }
+                separators.insert(result.count + 1)
+                result.append(prefix.lastIndex(of: ">").map { prefix[...$0] } ?? "")
+            }
+            result.append(line)
+        }
+        markdown = result.joined(separator: "\n")
+        return Markdown.Document(parsing: markdown)
+    }
+
+    private var sourceLines: [Substring] {
+        markdown.split(omittingEmptySubsequences: false) { $0 == "\n" || $0 == "\r" || $0 == "\r\n" }
+    }
+
+    /// Only unwrap spans whose delimiters straddle a display. All other
+    /// children retain their original Markdown interpretation, including
+    /// reference links resolved elsewhere in the document.
+    mutating func separatingInlineSpans(in paragraph: any Markup, quoteDepth: Int) -> any Markup {
+        guard hasDisplayMath, let start = paragraph.range?.lowerBound else { return paragraph }
+        func crossesDisplay(_ child: any Markup) -> Bool {
+            // GFM strikethrough can report only its first line as its range.
+            guard child is Strong || child is Emphasis || child is Strikethrough || child is Markdown.Link
+                || child is Markdown.Image
+            else { return false }
+            return (child as? InlineMarkup)?.plainText.contains(mathPrefix + " ") == true
+        }
+        guard paragraph.children.contains(where: crossesDisplay) else { return paragraph }
+        if protectedLines == nil { protectedLines = sourceLines }
+        guard let lines = protectedLines else { return paragraph }
+
+        // cmark omits leading reference definitions when counting inline
+        // lines. Anchor relative positions to the marker in the source.
+        func lineShift(in node: any Markup) -> Int? {
+            if let text = node as? Markdown.Text, let line = text.range?.lowerBound.line,
+                displayLines[text.string] != nil, let end = paragraph.range?.upperBound.line,
+                line > 0, line <= end, end <= lines.count,
+                let actual = (line...end).first(where: { lines[$0 - 1].contains(text.string) })
+            {
+                return actual - line
+            }
+            for child in node.children {
+                if let shift = lineShift(in: child) { return shift }
+            }
+            return nil
+        }
+        let shift = lineShift(in: paragraph) ?? 0
+
+        // cmark measures inline columns from the first line's content
+        // column even when a continuation is indented differently.
+        func content(_ line: Int) -> Substring.UTF8View {
+            let raw = lines[line - 1].utf8
+            if line == start.line { return raw.dropFirst(start.column - 1) }
+            var quotes = quoteDepth
+            return raw.drop { byte in
+                if byte == 62, quotes > 0 {
+                    quotes -= 1
+                    return true
+                }
+                return byte == 32 || byte == 9
+            }
+        }
+
+        // Link destinations can span lines. cmark counts their normalized
+        // newlines as bytes in the label's final column.
+        func spelling(at location: SourceLocation, length: Int) -> String {
+            var line = location.line + shift
+            guard line > 0, line <= lines.count else { return "" }
+            let offset = max(0, location.column - start.column)
+            var bytes = Array(content(line).dropFirst(offset).prefix(length))
+            while bytes.count < length, line < lines.count {
+                bytes.append(10)
+                line += 1
+                bytes.append(contentsOf: content(line).prefix(length - bytes.count))
+            }
+            return String(decoding: bytes, as: UTF8.self)
+        }
+
+        var result: [InlineMarkup] = []
+        func append(_ child: any Markup) {
+            guard crossesDisplay(child), let range = child.range else {
+                if let inline = child as? InlineMarkup { result.append(inline) }
+                return
+            }
+            let opening: String
+            let closing: String
+            if child is Markdown.Link || child is Markdown.Image {
+                opening = child is Markdown.Image ? "![" : "["
+                let end = range.upperBound
+                // A final soft break has no range. In that case the closing
+                // bracket starts the next line.
+                var labelEnd = child.children.compactMap { $0.range?.upperBound }.last ?? end
+                if labelEnd.line < end.line {
+                    labelEnd = end
+                    labelEnd.column = start.column
+                }
+                let literal = spelling(at: labelEnd, length: max(0, end.column - labelEnd.column))
+                closing = literal.hasPrefix("]") ? literal : "]"
+            } else {
+                let literal = spelling(at: range.lowerBound, length: 2)
+                if child is Strikethrough {
+                    opening = literal.hasPrefix("~~") ? "~~" : "~"
+                } else {
+                    opening = String(repeating: literal.hasPrefix("_") ? "_" : "*", count: child is Strong ? 2 : 1)
+                }
+                closing = opening
+            }
+            result.append(Markdown.Text(opening))
+            for nested in child.children { append(nested) }
+            for (index, part) in closing.split(separator: "\n", omittingEmptySubsequences: false).enumerated() {
+                if index > 0 { result.append(SoftBreak()) }
+                if !part.isEmpty { result.append(Markdown.Text(String(part))) }
+            }
+        }
+        for child in paragraph.children { append(child) }
+        return Paragraph(result)
     }
 
     /// Replace math placeholders with their TeX source, leaving every other character literal.
