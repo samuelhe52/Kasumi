@@ -131,23 +131,7 @@ enum DocumentParser {
                 parent = containers[id].parent
             }
             let leadingIndent = max(0, column - parentColumn)
-            let digits = bytes[marker...].prefix(while: { (48...57).contains($0) })
-            guard digits.endIndex < bytes.endIndex else { return 0 }
-            let markerWidth = digits.count + 1
-            var index = bytes.index(after: digits.endIndex)
-            var padding = 0
-            while index < bytes.endIndex, padding < 5 {
-                if bytes[index] == 32 {
-                    padding += 1
-                } else if bytes[index] == 9 {
-                    padding += 4 - (column + markerWidth + padding) % 4
-                } else {
-                    break
-                }
-                bytes.formIndex(after: &index)
-            }
-            let hasContent = index < bytes.endIndex && bytes[index] != 10 && bytes[index] != 13
-            return leadingIndent + markerWidth + ((1...4).contains(padding) && hasContent ? padding : 1)
+            return leadingIndent + MarkdownExtensions.listItemWidth(bytes[marker...], at: column)
         }
         func append(
             _ node: any Markup, kind: DocumentBlock.Kind, runs: [InlineRun], level: Int = 0, prefix: String = "",

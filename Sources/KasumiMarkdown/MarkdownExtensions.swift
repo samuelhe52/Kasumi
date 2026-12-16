@@ -11,6 +11,8 @@ private struct ExtensionContext: MarkupWalker {
     var scriptRanges: [Range<Int>] = []
     var contentStarts = Set<Int>()
     var containers: [Int: (lines: ClosedRange<Int>, quotes: Int)] = [:]
+    // Innermost first, keyed by the source offset of a line-opening $$.
+    var dollarItems: [Int: [SourceLocation]] = [:]
     var paragraphEnds: [Int: Int] = [:]
     var definitionCandidates = IndexSet()
     var tableRows: [Int: Int] = [:]
@@ -47,16 +49,11 @@ private struct ExtensionContext: MarkupWalker {
         guard let range = block.range, let start = byteOffset(range.lowerBound) else { return }
         var ancestor = block.parent
         var container: ClosedRange<Int>?
+        var items: [SourceLocation] = []
         var quotes = 0
         while let node = ancestor {
             if node is BlockQuote { quotes += 1 }
-            if node is BlockQuote || node is OrderedList || node is UnorderedList,
-                let start = node.range?.lowerBound.line, start > 1,
-                ((node is OrderedList || node is UnorderedList) && node.childCount > 1)
-                    || source[lineStarts[start - 2]..<lineStarts[start - 1]].allSatisfy({ [9, 10, 13, 32, 62].contains($0) })
-            {
-                separatedContainers.insert(start)
-            }
+            if node is ListItem, let marker = node.range?.lowerBound { items.append(marker) }
             if container == nil, node is ListItem || node is BlockQuote, let span = node.range {
                 container = span.lowerBound.line...span.upperBound.line
             }
@@ -93,23 +90,43 @@ private struct ExtensionContext: MarkupWalker {
                 // beyond its container. Deeper lines are continuation text.
                 let prefix = source[lineStarts[line - 1]..<pos]
                 var indent = 0
-                if let item = block.parent as? ListItem, let marker = item.range?.lowerBound,
-                    let offset = byteOffset(marker)
-                {
-                    let digits = source[offset...].prefix { (48...57).contains($0) }
-                    let padding = source[digits.endIndex...].dropFirst().prefix { $0 == 32 || $0 == 9 }
-                    indent = marker.column + digits.count + max(1, padding.count)
+                if block.parent is ListItem, let marker = items.first {
+                    indent = itemContent(at: marker).column
                 } else if let quote = prefix.lastIndex(of: 62) {
                     indent = quote - prefix.startIndex + 2
                 }
-                let column = prefix.reduce(0) { $0 + ($1 == 9 ? 4 - $0 % 4 : 1) }
-                if column <= indent + 3 { definitionCandidates.insert(line) }
+                if position(after: prefix).column <= indent + 3 { definitionCandidates.insert(line) }
             }
             if pos < source.count, source[pos] == 36 || source[pos] == 92 {
                 contentStarts.insert(pos)
+                if !items.isEmpty, source[pos...].starts(with: [36, 36]) { dollarItems[pos] = items }
             }
             if let container { containers[line] = (container, quotes) }
         }
+    }
+
+    // Tab stops use absolute columns. A quote marker and its optional
+    // following space can move between lines without changing list depth.
+    private func position(after prefix: ArraySlice<UInt8>) -> (column: Int, quoteStart: Int) {
+        var column = 0
+        var quoteStart = 0
+        for index in prefix.indices {
+            column += prefix[index] == 9 ? 4 - column % 4 : 1
+            if prefix[index] == 62 {
+                quoteStart = column
+                if index + 1 < prefix.endIndex, prefix[index + 1] == 32 || prefix[index + 1] == 9 {
+                    quoteStart += 1
+                }
+            }
+        }
+        return (column, quoteStart)
+    }
+
+    private func itemContent(at marker: SourceLocation) -> (column: Int, quoteStart: Int) {
+        guard let offset = byteOffset(marker) else { return (marker.column + 1, 0) }
+        let start = position(after: source[lineStarts[marker.line - 1]..<offset])
+        let width = MarkdownExtensions.listItemWidth(source[offset...], at: start.column)
+        return (start.column + width, start.quoteStart)
     }
 
     // The body may parse as several blocks. Only use the container that
@@ -141,11 +158,31 @@ private struct ExtensionContext: MarkupWalker {
         let start = inner.lines.lowerBound
         let prefix = source[lineStarts[last - 1]..<closer]
         let quotes = prefix.prefix(while: { $0 == 32 || $0 == 9 || $0 == 62 }).count { $0 == 62 }
-        return start < last && quotes <= (outer?.quotes ?? 0)
-            && !separatedContainers.intersects(integersIn: (first + 1)...last)
+        guard start < last, quotes <= (outer?.quotes ?? 0),
+            !separatedContainers.intersects(integersIn: (first + 1)...last)
+        else { return false }
+
+        // A bare $$ may open an equation in a later item. A lazy continuation
+        // of a nested item can still be explicitly inside its parent. Compare
+        // the actual source column with the outermost item entered since $$.
+        if let item = dollarItems[closer]?.last(where: { $0.line > first }) {
+            let delimiter = position(after: prefix)
+            let content = itemContent(at: item)
+            return delimiter.column - delimiter.quoteStart < content.column - content.quoteStart
+        }
+        return true
     }
 
     mutating func defaultVisit(_ markup: any Markup) {
+        // Consecutive signs in TeX look like bullets. Keep numbered lists
+        // with multiple items and blank-separated items or quotes as boundaries.
+        if markup is ListItem || markup is BlockQuote || markup is OrderedList,
+            let start = markup.range?.lowerBound.line, start > 1,
+            (markup is OrderedList && markup.childCount > 1)
+                || source[lineStarts[start - 2]..<lineStarts[start - 1]].allSatisfy({ [9, 10, 13, 32, 62].contains($0) })
+        {
+            separatedContainers.insert(start)
+        }
         if markup.childCount > 0 { descendInto(markup) }
     }
 
@@ -286,6 +323,28 @@ struct MarkdownExtensions {
             if lineOffsets[mid].line < line { low = mid + 1 } else { high = mid }
         }
         return low == 0 ? line : line + lineOffsets[low - 1].offset
+    }
+
+    /// Width of the list marker and its padding in columns. An empty item
+    /// or more than four columns of whitespace contributes one padding column.
+    static func listItemWidth<Bytes: Collection>(_ bytes: Bytes, at column: Int) -> Int where Bytes.Element == UInt8 {
+        let digits = bytes.prefix(while: { (48...57).contains($0) })
+        guard digits.endIndex < bytes.endIndex else { return 0 }
+        let markerWidth = digits.count + 1
+        var index = bytes.index(after: digits.endIndex)
+        var padding = 0
+        while index < bytes.endIndex, padding < 5 {
+            if bytes[index] == 32 {
+                padding += 1
+            } else if bytes[index] == 9 {
+                padding += 4 - (column + markerWidth + padding) % 4
+            } else {
+                break
+            }
+            bytes.formIndex(after: &index)
+        }
+        let hasContent = index < bytes.endIndex && bytes[index] != 10 && bytes[index] != 13
+        return markerWidth + ((1...4).contains(padding) && hasContent ? padding : 1)
     }
 
     private static let defaultMathPrefix = "\u{E000}kasumi.math."

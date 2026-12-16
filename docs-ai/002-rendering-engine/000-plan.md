@@ -130,3 +130,4 @@ Library tests pass on macOS and the iOS simulator, including comparisons against
 - Updated 2026-12-16. Technical notes: display math, formula coverage, SVG labels and hanging punctuation in PDFs. See [034-technical-notes.md](034-technical-notes.md).
 - Updated 2026-12-16. Upgrade SwiftDraw and remove the SVG label rewrite. See [035-native-svg-text.md](035-native-svg-text.md).
 - Updated 2026-12-17. Extract display math from paragraphs and preserve container boundaries. See [036-display-math.md](036-display-math.md).
+- Updated 2026-12-17. Pair display delimiters across subtraction lines and preserve formulas inside later list items. See [037-display-math-lists.md](037-display-math-lists.md).

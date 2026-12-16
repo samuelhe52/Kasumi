@@ -170,9 +170,11 @@ Retained after milestone closure; not prerequisites for starting Reader 2:
 - Technical notes improved on 2026-12-16: display formulas no longer need blank
   lines, more LaTeX renders natively, SVG labels keep styled spans, and PDFs keep
   hanging punctuation. The parser now extracts displays from paragraphs so
-  indented prose and formulas keep their list or quote membership. See
-  [002.034](002-rendering-engine/034-technical-notes.md) and
-  [002.036](002-rendering-engine/036-display-math.md).
+  indented prose and formulas keep their list or quote membership. Repeated
+  subtraction lines stay in the equation when the closer is outside the
+  apparent list. See [002.034](002-rendering-engine/034-technical-notes.md),
+  [002.036](002-rendering-engine/036-display-math.md) and
+  [002.037](002-rendering-engine/037-display-math-lists.md).
 - SVG labels place shifted and offset spans correctly and keep their CSS styles.
   See [002.035](002-rendering-engine/035-native-svg-text.md).
 - Known limitations: [renderer gaps](002-rendering-engine/renderer-gaps.md).

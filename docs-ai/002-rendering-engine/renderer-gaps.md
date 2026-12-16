@@ -32,11 +32,11 @@ that fixes it; add one when a limitation is found and not fixed.
   bracketed length, and `\big`-style sizes are ignored. `\(...\)` cannot span lines.
 - Display math: `$$` and `\[` must open a line, and their closers must end one.
   Otherwise `$$x$$` is inline math and `\[x\]` is bracketed text. An unmatched
-  top-level `$$` can still pair with a later `$$` across blank lines. Consecutive
-  subtraction lines can look like a list, and a single bullet after an
-  unfinished opener can become part of the formula. Quoted reference definitions
-  can hide a display inside their label. See the [two examples
-  awaiting a delimiter decision](036-display-math.md#a-minus-sign-or-a-bullet).
+  `$$` can still pair with a later `$$` across blank lines or swallow a list item
+  that follows it. A final subtraction line such as `- y$$` can become a bullet
+  containing `y$$`. See [list limits](037-display-math-lists.md#remaining-limits).
+  Inside a quote, a multiline reference definition can
+  [remove a formula](036-display-math.md#open-issues) from the output.
 - Diagrams: rich HTML labels and sequence actor link menus are unsupported.
   Rendered labels support selection and Find. Flowchart and class nodes
   support URL links. See [diagram interactions](027-diagram-interactions.md).

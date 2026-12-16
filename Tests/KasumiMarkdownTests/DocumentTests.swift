@@ -110,6 +110,8 @@ import Testing
         "- > $$\n  > quoted\n\n  outside\n  $$",
         "Costs $$5\n# Heading\n$$6",
         "$$\n~~~\n$$\n~~~",
+        "$$\nx\n- y\n\n- z\n$$",
+        "$$\nx\n\n- y\n$$",
         "$$\nbefore\n\n> $$",
         "$$\nbefore\n\n> quoted\n> x$$",
         "\\[\nbefore\n\n> quoted\n> \\]"
@@ -127,6 +129,19 @@ import Testing
     #expect(blocks.map(\.kind) == [.math, .paragraph, .math, .quote])
     #expect(blocks.map(\.text) == ["\na\n> b\n", "after", "\nx<y>z\n=\n- b\n", "next"])
     #expect(blocks.map(\.sourceLines) == [1...4, 5...5, 7...11, 12...12])
+    for (lead, indent) in [("", ""), ("> ", "> "), ("1. ", "   ")] {
+        let formula = "$$\nx\n- y\n- z\n= 0\n$$".replacingOccurrences(of: "\n", with: "\n" + indent)
+        let display = DocumentParser.parse(lead + formula).blocks
+        #expect(display.map(\.kind) == [.math])
+        #expect(display.first?.text == "\nx\n- y\n- z\n= 0\n")
+        #expect(display.first?.sourceLines == 1...6)
+    }
+    for source in [
+        "$$\nx\n+ y\n+ z\n $$", "\\[\nx\n- y\n- z\n  \\]", "$$\nx\n- y\n  = 0$$",
+        "> $$\n> x\n> - y\n> - z\n  > $$", "$$\nx\n-\ty\n   $$"
+    ] {
+        #expect(DocumentParser.parse(source).blocks.map(\.kind) == [.math], "\(source)")
+    }
 }
 
 @Test func displayMathRespectsTablesAndSetextBoundaries() {
@@ -274,6 +289,23 @@ import Testing
     let ordered = DocumentParser.parse("$$\nunfinished\n1. First\n2. Second\n   $$\n   x\n   $$").blocks
     #expect(ordered.map(\.text) == ["$$ unfinished", "First", "Second", "\nx\n"])
     #expect(ordered.last?.sourceLines == 5...7)
+    let unindented = DocumentParser.parse("$$\nunfinished\n1. First\n2. Second\n$$\nx\n$$").blocks
+    #expect(unindented.map(\.text) == ["$$ unfinished", "First", "Second", "\nx\n"])
+    for (start, indent) in [
+        ("$$\nunfinished\n- item", "  "),
+        ("$$\nunfinished\n- [x] item", "  "),
+        ("$$\nunfinished\n1. item", "   "),
+        ("$$\nunfinished\n-\titem", "\t"),
+        ("> $$\n> unfinished\n   > - item", ">   "),
+        ("- text\n    $$\n    unfinished\n  - sub", "    "),
+        ("$$\nunfinished\n- item\n  - sub", "  ")
+    ] {
+        let first = start.split(separator: "\n").count + 1
+        let blocks = DocumentParser.parse(start + "\n\(indent)$$\n\(indent)x\n\(indent)$$").blocks
+        #expect(blocks.filter { $0.kind == .math }.map(\.sourceLines) == [first...(first + 2)], "\(start)")
+        #expect(blocks.contains { $0.text.contains("$$ unfinished") })
+        #expect(blocks.last?.containerID != nil)
+    }
     for prefix in ["", "> "] {
         let source = "$$\nunfinished\n\n- one\n- two\n  $$\n  x\n  $$\n- three"
         let blocks = DocumentParser.parse(prefix + source.replacingOccurrences(of: "\n", with: "\n" + prefix)).blocks
@@ -303,6 +335,7 @@ import Testing
           \[
           x
           - b
+          - c
           \]
 
         1. Second

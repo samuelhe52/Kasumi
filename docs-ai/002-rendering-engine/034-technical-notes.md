@@ -25,7 +25,7 @@ With the note unchanged, each of the three bundled math faces renders all 79 dis
 ## Resolved issues
 
 - **Inline operators.** `\operatorname*` used to stack limits even inline. It now uses side scripts inline and stacks limits in display style. Resolved in `313b263`.
-- **Display boundaries.** Indentation could expose a stray `#` or turn prose into code. Resolved in [036](036-display-math.md), which also covers cross-container matching and the remaining ambiguity between subtraction and lists.
+- **Display boundaries.** Indentation could expose a stray `#` or turn prose into code. Resolved in [036](036-display-math.md). [037](037-display-math-lists.md) covers subtraction lines that look like lists and holds the current pairing rules.
 - **SVG positions.** Some positioned spans could overlap, move or lose CSS styles. Resolved in [035](035-native-svg-text.md).
 
 [Renderer gaps](renderer-gaps.md) lists the exact limits.
