@@ -71,7 +71,7 @@ enum SVGImageDecoder {
     }
 
     static func source(_ data: Data) -> SVG? {
-        guard looksLikeSVG(data), let svg = SVG(data: data),
+        guard looksLikeSVG(data), let svg = SVG(data: SVGTextSpans.prepare(data)),
             Pixels(size: svg.size, scale: intrinsicScale) != nil
         else { return nil }
         return svg

@@ -243,6 +243,110 @@ fileprivate final class ImageFixtureProtocol: URLProtocol, @unchecked Sendable {
     #expect(whitePixels > 20)  // Only the badge lettering is white.
 }
 
+// Measure solid red, green or blue lettering in SVG user coordinates, allowing
+// for antialiasing and differences in the display and intrinsic raster scales.
+fileprivate func svgInk(_ image: CGImage, channel: Int, scale: CGFloat) throws -> CGRect {
+    let data = try #require(image.dataProvider?.data as Data?)
+    var bounds = CGRect.null
+    for y in 0..<image.height {
+        for x in 0..<image.width {
+            let offset = y * image.bytesPerRow + x * 4
+            if data[offset + channel] > 127, data[offset + (channel + 1) % 3] < 64,
+                data[offset + (channel + 2) % 3] < 64
+            {
+                bounds = bounds.union(CGRect(x: x, y: y, width: 1, height: 1))
+            }
+        }
+    }
+    try #require(!bounds.isNull)
+    return bounds.applying(CGAffineTransform(scaleX: 1 / scale, y: 1 / scale))
+}
+
+@Test func svgNestedSubscriptsShareAnAnchorWithSurroundingText() async throws {
+    let data = Data(
+        """
+        <svg xmlns="http://www.w3.org/2000/svg" width="160" height="60">
+          <g transform="translate(12,5)" font-family="Menlo,monospace" font-size="20" text-anchor="middle" fill="#ff0000">
+            <text x="64" y="27">H<tspan fill="#0000ff" font-size="12" baseline-shift="sub"><tspan>HH</tspan></tspan>H</text>
+          </g>
+        </svg>
+        """.utf8)
+    let resource = try MarkdownImageResource(encodedData: data)
+    let raster = try await resource.rasterize(CGSize(width: 320, height: 120))
+    let reader = try #require(raster)
+    let intrinsic = try #require(DocumentImageStore.decode(data))
+    for (image, scale) in [(reader, CGFloat(2)), (intrinsic.bitmap, CGFloat(3))] {
+        let base = try svgInk(image, channel: 0, scale: scale)
+        let subscriptInk = try svgInk(image, channel: 2, scale: scale)
+        #expect(abs(base.midX - 76) < 1.5 && abs(base.maxY - 32) < 1)
+        #expect(base.width > 33 && base.width < 40)
+        #expect(abs(subscriptInk.midX - base.midX) < 1.5)
+        #expect(subscriptInk.width > 10 && subscriptInk.height < base.height * 0.75)
+        #expect(subscriptInk.maxY > base.maxY + 2)
+    }
+}
+
+@Test func svgSpansKeepPhysicalCoordinates() throws {
+    let data = Data(
+        """
+        <svg xmlns="http://www.w3.org/2000/svg" width="140" height="80">
+          <text x="1cm" y="1cm" font-family="Menlo" font-size="16" fill="red">HH<tspan>H</tspan><tspan x="72pt" y="4pc" fill="blue">H</tspan></text>
+        </svg>
+        """.utf8)
+    let image = try #require(DocumentImageStore.decode(data))
+    let first = try svgInk(image.bitmap, channel: 0, scale: 3)
+    let last = try svgInk(image.bitmap, channel: 2, scale: 3)
+    #expect(abs(first.minX - 39) < 2 && abs(first.maxY - 38) < 1 && first.width > 24)
+    #expect(abs(last.minX - 97) < 2 && abs(last.maxY - 64) < 1)
+}
+
+@Test func svgSpanWithFontRelativeOriginKeepsItsBaseline() throws {
+    let data = Data(
+        """
+        <svg xmlns="http://www.w3.org/2000/svg" width="110" height="60">
+          <text font-size="20" fill="red"><tspan x="2em" y="4ex">H</tspan></text>
+        </svg>
+        """.utf8)
+    let image = try #require(DocumentImageStore.decode(data))
+    let letter = try svgInk(image.bitmap, channel: 0, scale: 3)
+    #expect(abs(letter.minX - 41) < 2 && abs(letter.maxY - 40) < 1)
+}
+
+@Test func svgUseIncludesEveryPositionedChunkOfTheLabel() throws {
+    let data = Data(
+        """
+        <svg xmlns="http://www.w3.org/2000/svg" width="160" height="80">
+          <defs><text id="caption" font-family="Menlo" font-size="20" x="10" y="25" fill="red">HH<tspan x="85" y="50" fill="blue">H</tspan></text></defs>
+          <use href="#caption" x="20" y="10"/>
+        </svg>
+        """.utf8)
+    let image = try #require(DocumentImageStore.decode(data))
+    let first = try svgInk(image.bitmap, channel: 0, scale: 3)
+    let second = try svgInk(image.bitmap, channel: 2, scale: 3)
+    #expect(abs(first.minX - 31) < 2 && abs(first.maxY - 35) < 1)
+    #expect(abs(second.minX - 106) < 2 && abs(second.maxY - 60) < 1)
+}
+
+@Test func svgAdjacentSpansAdvanceTogetherUntilAnExplicitPosition() throws {
+    let data = Data(
+        """
+        <svg xmlns="http://www.w3.org/2000/svg" width="200" height="90">
+          <style>.label { font-family: Menlo, monospace; font-size: 20px; text-anchor: end; fill: #0000ff; }</style>
+          <text class="label" transform="translate(5,2)" x="90" y="30"><tspan fill="#ff0000">HHH</tspan><tspan>HH</tspan><tspan x="165" y="70" style="fill:#00ff00">HH</tspan></text>
+          <rect x="164" y="50" width="20" height="30" fill="white"/>
+        </svg>
+        """.utf8)
+    let image = try #require(DocumentImageStore.decode(data))
+    let left = try svgInk(image.bitmap, channel: 0, scale: 3)
+    let right = try svgInk(image.bitmap, channel: 2, scale: 3)
+    let moved = try svgInk(image.bitmap, channel: 1, scale: 3)
+    #expect(abs(left.minX - 36) < 2 && abs(right.maxX - 94) < 2)
+    #expect(right.minX > left.maxX && right.minX - left.maxX < 5)
+    #expect(abs(left.maxY - 32) < 1 && abs(right.maxY - 32) < 1)
+    #expect(abs(moved.minX - 147) < 2 && abs(moved.maxY - 72) < 1)
+    #expect(moved.maxX <= 164)  // The later rectangle covers part of the last letter.
+}
+
 @Test func svgReaderRastersFollowFittedSizeAndKeepExportPixels() async throws {
     let store = DocumentImageStore()
     let source = "HTMLAndSVG/logo.svg"
