@@ -159,6 +159,36 @@ fileprivate struct PaginationSnapshot: Decodable {
     }
 }
 
+@Test func pdfHangingCommaPaintsIntoRightMargin() throws {
+    // The first line fits 24 Han characters and a compressed half-em comma.
+    // Justification hangs the comma beyond the measure; the second line is short.
+    let document = DocumentParser.parse(String(repeating: "文", count: 24) + "，下文")
+    var options = PDFExportOptions()
+    options.fontSize = 20
+    options.margins = DocumentInsets(top: 24, left: 24, bottom: 24, right: 24)
+    options.paperSize = CGSize(width: 24 + 24.5 * 20 + 24, height: 160)
+    options.pageNumbers = false
+    let data = try DocumentExporter.pdfData(document, style: Typography(), options: options)
+    let provider = try #require(CGDataProvider(data: data as CFData))
+    let pdf = try #require(CGPDFDocument(provider))
+    let page = try #require(pdf.page(at: 1))
+
+    // Rasterize only the right margin. PDF text extraction sees clipped glyphs too.
+    let width = Int(options.margins.right) * 2
+    let height = Int(options.paperSize.height) * 2
+    var pixels = [UInt8](repeating: 255, count: width * height)
+    try pixels.withUnsafeMutableBytes { buffer in
+        let context = try #require(
+            CGContext(
+                data: buffer.baseAddress, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width,
+                space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue))
+        context.scaleBy(x: 2, y: 2)
+        context.translateBy(x: options.margins.right - options.paperSize.width, y: 0)
+        context.drawPDFPage(page)
+    }
+    #expect(pixels.contains { $0 < 128 })
+}
+
 @Test func nextPageTableBackgroundDoesNotLeakIntoPriorPage() throws {
     let output = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".pdf")
     defer { try? FileManager.default.removeItem(at: output) }
