@@ -4,8 +4,6 @@ import SwiftUI
 struct MacExportSettings: View {
     @Binding var config: MacExportConfiguration
     let reader: RenderStyle
-    @State private var spacingExpanded = false
-    @State private var codeExpanded = false
 
     var body: some View {
         Form {
@@ -31,29 +29,27 @@ struct MacExportSettings: View {
                 Button("Reset Appearance") { config.resetAppearance() }
             }
             if config.format == .pdf { pageSettings } else { imageSettings }
-            Section {
-                DisclosureGroup("Spacing", isExpanded: $spacingExpanded) {
-                    let preset = config.typography(reader)
-                    ExportNumber(
-                        "Line Spacing", value: spacing(\.lineSpacing), range: TypographySpacing.lineSpacingRange,
-                        step: 0.05, unit: "×")
-                    Picker("Paragraphs", selection: spacing(\.paragraphStyle)) {
-                        Text("Spaced").tag(TypographySpacing.ParagraphStyle.spaced)
-                        Text("Indented").tag(TypographySpacing.ParagraphStyle.indented)
-                    }
-                    ExportNumber(
-                        "Above Headings", value: spacing(\.headingSpaceBefore),
-                        range: TypographySpacing.headingSpaceBeforeRange, step: 0.05, unit: "em")
-                    ExportNumber(
-                        "Below Headings", value: spacing(\.headingSpaceAfter),
-                        range: TypographySpacing.headingSpaceAfterRange, step: 0.05, unit: "em")
-                    Button("Use \(preset.name) Spacing") { config.spacing = nil }.disabled(config.spacing == nil)
+            ExportSection(title: "Spacing") {
+                let preset = config.typography(reader)
+                ExportNumber(
+                    "Line Spacing", value: spacing(\.lineSpacing), range: TypographySpacing.lineSpacingRange,
+                    step: 0.05, unit: "×")
+                Picker("Paragraphs", selection: spacing(\.paragraphStyle)) {
+                    Text("Spaced").tag(TypographySpacing.ParagraphStyle.spaced)
+                    Text("Indented").tag(TypographySpacing.ParagraphStyle.indented)
                 }
-                DisclosureGroup("Code Blocks", isExpanded: $codeExpanded) {
-                    Toggle("Background", isOn: $config.codeBackground)
-                    Toggle("Language Captions", isOn: $config.codeCaptions)
-                    Toggle("Compact Padding", isOn: $config.compactCode)
-                }
+                ExportNumber(
+                    "Above Headings", value: spacing(\.headingSpaceBefore),
+                    range: TypographySpacing.headingSpaceBeforeRange, step: 0.05, unit: "em")
+                ExportNumber(
+                    "Below Headings", value: spacing(\.headingSpaceAfter),
+                    range: TypographySpacing.headingSpaceAfterRange, step: 0.05, unit: "em")
+                Button("Use \(preset.name) Spacing") { config.spacing = nil }.disabled(config.spacing == nil)
+            }
+            ExportSection(title: "Code Blocks") {
+                Toggle("Background", isOn: $config.codeBackground)
+                Toggle("Language Captions", isOn: $config.codeCaptions)
+                Toggle("Compact Padding", isOn: $config.compactCode)
             }
         }.formStyle(.grouped)
     }
@@ -149,6 +145,40 @@ struct MacExportSettings: View {
                     ExportNumber("Right", value: $config.right, range: 0...1024)
                 }
             }
+        }
+    }
+}
+
+private struct ExportSection<Content: View>: View {
+    let title: LocalizedStringKey
+    @ViewBuilder let content: Content
+    @State private var expanded = false
+    @State private var hovered = false
+
+    var body: some View {
+        Section {
+            Button {
+                withAnimation(.snappy) { expanded.toggle() }
+            } label: {
+                HStack {
+                    Text(title).fontWeight(.semibold)
+                    Spacer()
+                    Image(systemName: expanded ? "chevron.down" : "chevron.forward")
+                        .font(.caption.bold())
+                        .foregroundStyle(hovered ? .primary : .secondary)
+                        .accessibilityHidden(true)
+                }
+                .frame(maxWidth: .infinity)
+                // Extend the button into the grouped form's insets without enlarging the row.
+                .padding(10)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .onHover { hovered = $0 }
+            .accessibilityValue(expanded ? Text("Expanded") : Text("Collapsed"))
+            .padding(-10)
+
+            if expanded { content }
         }
     }
 }
