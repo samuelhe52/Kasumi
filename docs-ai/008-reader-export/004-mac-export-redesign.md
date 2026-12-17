@@ -10,22 +10,25 @@
 
 The Mac export sheet had no preview, forgot its settings when closed, and could not print its output. There was also no layout suited to dense reference printing.
 
-The redesign is Mac-only apart from two new library options, `PDFExportOptions.columnCount` and `columnGap`. The default is one column. The iOS form keeps its options and defaults; only format, paper, margin and scale choices remain shared through `ReaderExportOptions.swift`.
+The new sheet is Mac-only, and the iOS form keeps its options and defaults. Two library changes reach further: `PDFExportOptions` gains `columnCount` (default 1) and `columnGap`, and formulas too wide for their space now shrink in every reader and export.
 
 ## Two-column PDF
 
-The document is laid out once at the column width. `DocumentPaginator` slices it at the column height, and each physical page draws two consecutive slices. Placing two finished pages on one sheet would have shrunk the text instead of setting it at a chosen size.
+The document is laid out once at the column width and paginated at the column height. Each physical page then draws two consecutive slices. Placing two finished pages on one sheet would have shrunk the text instead of setting it at a chosen size.
 
 | Choice | Reason |
 | --- | --- |
 | Clip between columns at the middle of the gap. | A full-width clip would let hanging punctuation and link areas cross into the other column. Clipping at the column edge would cut the punctuation. |
 | Count physical pages in footers and progress. | Slices and pages are no longer the same number. |
-| Keep wide content within its column. | Spanning would need mixed-width layout. Wide inline and display equations scale to the available width before line breaking so the gutter clip cannot hide their last terms. |
+| Keep wide content within its column. | Spanning would need mixed-width layout. |
+| Shrink a formula that is wider than its column or table cell. | A formula cannot break across lines, so the gutter clip would hide its last terms. Scaling happens before line breaking, so line layout uses the reduced size. |
 | Leave the last page's columns unbalanced. | Balancing would need a second pagination rule. |
+
+These rules do not guarantee that everything fits. Formula scaling has no minimum, so a very long equation can become too small to read. Content that extends past half the gap is cut, which can affect hanging punctuation when the gap is very narrow; the sheet allows a gap of 0. [Deep nesting](../002-rendering-engine/038-quote-layout.md) can also push content past the column.
 
 ## Presets and saved settings
 
-Each format has a Reader preset. Its unset theme, typography, spacing and font size follow the reader, except that PDF uses the preset's print size. PNG adds High Resolution, and JPG adds Share, which is 1,080 px wide. The PDF print presets use fixed Serif typography and a light theme, so a dark reader theme does not carry into print:
+Each format has a Reader preset that follows the reader's theme, typography, spacing and font size, except that PDF uses the typography's print size. PNG adds High Resolution, and JPG adds Share, which is 1,080 px wide. The PDF print presets use fixed Serif typography and a light theme, so a dark reader theme does not carry into print:
 
 | PDF preset | Body | Line spacing | Margins | Columns |
 | --- | --- | --- | --- | --- |
@@ -35,27 +38,32 @@ Each format has a Reader preset. Its unset theme, typography, spacing and font s
 
 Hyper Compact also indents paragraphs, tightens heading spacing and code padding, and removes code captions and page numbers. On A4 its columns are about 273 pt wide.
 
-`MacExportLibrary` stores named presets as they are edited. It stores the format and that format's last settings only after a successful file export, so cancelling or only printing leaves the previous settings in place. Export changes never write back to the reader.
+Saving, updating, renaming or deleting a named preset takes effect immediately. The sheet remembers the selected format and its settings only after a successful file export. Cancelling or printing leaves the last export settings intact. Export changes never write back to the reader.
 
-All open sheets share one `ExportPreferences` instance. Separate copies would let one window overwrite presets saved in another. The settings form gets a new identity when the preset or format changes, and edits from the old form are ignored; otherwise a focused field could write its old value into the new preset.
+Two choices prevent silent preset damage:
+
+- All open sheets share one `ExportPreferences` instance. Separate copies would let one window overwrite presets saved in another.
+- The settings form gets a new identity when the preset or format changes, and edits from the old form are ignored. Otherwise a focused field could write its old value into the new preset.
 
 If the stored library cannot be decoded as a whole, `MacExportLibrary.load` keeps each named preset and last-used setting that decodes on its own. It first copies the original data to the `export.library.v1.unreadable` defaults key. Only the first unreadable copy is kept, and the app has no interface for restoring it.
 
 ## Preview and output
 
-- The sheet shows the preview beside the settings. A change cancels the running render. The next one starts after a 240 ms pause and only once the old one has stopped, because layout cannot be interrupted. Results from superseded requests are dropped.
-- **Export…** and **Print…** stay disabled until the preview matches the current document revision, title, reader style and settings. The same check runs again after the save panel closes.
-- The PDF preview opens URL links under the same rules as the reader. PDFKit handles jumps within the PDF.
-- PDF export stages the previewed bytes and checks cancellation before replacing the destination. The sheet's Print uses the same PDF. Image export lays the document out again with the same style, width and options. It preloads images again first, because the cache may have dropped remote images while the save panel was open.
-- The image preview encodes visible strips at no more than the output pixel density. JPG artifacts can therefore differ from the saved file.
-- Images beyond the existing 32,768-pixel axis limit or 128 MiB raw bitmap budget fail in the preview, before a destination is chosen. The sheet otherwise shows the pixel size and raw bitmap size.
-- The document stays locked against other output until both the export worker and any preview render have stopped.
+**Preview.** Layout cannot be interrupted, so a settings change cancels the running render, and the next one waits for it to stop. **Export…** and **Print…** stay disabled until the preview matches the current document revision, title, reader style and settings. Export checks this again after the save panel closes. URL links in the PDF preview follow the reader's link rules: web and mail links open externally, supported local files open in Kasumi, and other URLs are refused.
 
-**File ▸ Print…** is unchanged. It uses the reader style, the document's print paper and one-inch margins, not the export settings.
+**PDF.** Export saves the previewed bytes, and the sheet's Print uses the same PDF. Export checks for cancellation after writing a temporary file and before replacing the destination.
+
+**Images.** PNG and JPG are laid out again at export with the same document and settings. Remote images are preloaded again first, because the cache may have dropped them while the save panel was open. If a linked image changes in that time, the saved output can differ from the preview in content or height. The preview encodes visible strips at no more than the output pixel density, so JPG artifacts can also differ.
+
+**Image limits.** An image beyond the existing 32,768-pixel axis limit or 128 MiB raw bitmap budget normally fails in the preview, before a destination is chosen. The limits apply again at export, so a changed linked image can still cause a late failure.
+
+**Output lock.** The document accepts no other output until both the export worker and any preview render have stopped.
+
+**File ▸ Print…** remains separate. It uses the reader style, the document's print paper and one-inch margins, not the export settings.
 
 ## Evidence
 
-Page counts were read with PDFKit from a temporary probe, since removed. Each fixture was joined to itself with blank lines, `max(1, floor(25000 / UTF-8 byte count))` times. The one-column variant keeps Hyper Compact's other settings.
+These page counts were read with PDFKit from a temporary probe, since removed. They predate formula scaling and were not measured again, so counts for fixtures with wide formulas may have changed. Each fixture was joined to itself with blank lines, `max(1, floor(25000 / UTF-8 byte count))` times. The one-column variant keeps Hyper Compact's other settings.
 
 | Fixture | Print | Compact | Hyper Compact, one column | Hyper Compact |
 | --- | --- | --- | --- | --- |
@@ -66,32 +74,26 @@ Page counts were read with PDFKit from a temporary probe, since removed. Each fi
 | `Mathematics` | 19 | 16 | 12 | 7 |
 | `SyntaxHighlighting` | 29 | 24 | 15 | 8 |
 
-Two columns used 20–47% fewer pages than one column at the same settings. These repeated fixtures are a small sample, not a general estimate. The first Hyper Compact pages of `Rendering`, `Tables` and `Mathematics` were rendered with `pdftoppm` and inspected; headers wrapped in narrow table columns.
+On these six samples, switching Hyper Compact from one column to two reduced page counts by 20% to 47%. The repeated fixtures do not establish a typical saving for other documents.
 
-Automated checks:
+Regression tests:
 
-- `twoColumnPDFPairsSlicesAndPositionsLinks` covers slice order, physical page numbers, external link positions in both columns, and invalid geometry.
-- `twoColumnPDFKeepsRightColumnDestinationsAndCodeCaptions` covers internal destinations in the right column and a code block continued across both columns of a page, with its caption repeated and no lines lost.
-- `exportPresetsRoundTripAndResolveAgainstReader` covers storage and how presets resolve against a dark reader style.
-- `unreadableExportPresetDoesNotEraseOtherPresets` covers recovery of a valid preset beside a damaged one, and the backup surviving the next save.
+- `twoColumnPDFPairsSlicesAndPositionsLinks` and `twoColumnPDFKeepsRightColumnDestinationsAndCodeCaptions` cover slice order, page numbers, links in both columns, and code continued across columns.
+- `twoColumnPDFFitsTheLastTermOfWideMath` rasterizes the page, because PDF text extraction also reports clipped glyphs. `wideInlineMathStaysInsideIndentedParagraphsAndTableCells` covers the other places a formula can overflow.
+- `cancellingPreviewPDFSavePreservesDestination` requests cancellation as the write starts and checks that the original file survives and the temporary file is removed.
+- `unreadableExportPresetDoesNotEraseOtherPresets` covers recovery beside a damaged preset, and the backup surviving the next save.
 
-Runtime checks ran before the preset recovery and image reload fixes, in an isolated app bundle on macOS 27.3 with `Rendering`, `Paragraphs`, `Tables` and `Mathematics` combined into one document:
-
-- Hyper Compact previewed two pages, and navigation reached the second. The print panel listed both pages before it was cancelled. `pdfinfo` reported two A4 pages in the saved PDF.
-- `sips` confirmed a 987 × 4262 JPG at the exact width entered, and an 864 × 6773 PNG from a saved preset. The JPG width survived a relaunch; the PNG preset's name and dimensions returned when the sheet was reopened.
-- A 10,000 × 78,381 px request showed the size error in the preview and disabled **Export…**. Lowering the width to 864 px enabled it again.
-- An active font-size field carried its value into a newly selected preset. After the fix, reselecting Share restored 17 pt and 1,080 px.
+In the Mac app, Hyper Compact's preview and saved PDF had the same page count. PNG and JPG exports matched the previewed dimensions. The sheet restored saved settings after relaunch and allowed export again after an oversized image request was reduced. A later two-column preview showed the last term of a wide display equation, and an internal link jumped from page 1 to page 2.
 
 ## Open issues
 
-- Physical printing was not checked. Printing scales pages to fit the printer's paper, and an 18 pt margin may fall inside a printer's unprintable area.
-- Preset edits from several windows, an external reload while the sheet is open, and cancelling an active render were not exercised at runtime.
-- No test covers hanging punctuation at the column gap.
-- Schema changes still need a migration. Adding a required field to `MacExportConfiguration` would make every stored preset unreadable, and removing an enum case would drop the presets that use it.
-- Preset recovery and the second image preload were not checked in the running app. No test covers the second preload.
+- The print panel showed the expected pages, but physical printing was not checked. An 18 pt margin may fall inside a printer's unprintable area.
+- Runtime checks did not cover preset recovery, simultaneous preset edits in several windows, external reloads, the second image preload or cancellation during rendering or saving.
+- No automated test covers the second preload, URL handling in the preview or hanging punctuation at the column gap.
+- Schema changes need a migration. Adding a required field to `MacExportConfiguration` would make every stored preset unreadable, and removing an enum case would drop the presets that use it.
 
 ## Refs
 
-- [PDF layout and drawing](../../Sources/KasumiMarkdown/DocumentExporter.swift) and [pagination tests](../../Tests/KasumiMarkdownTests/ExportTests.swift)
+- [PDF layout and drawing](../../Sources/KasumiMarkdown/DocumentExporter.swift), [formula scaling](../../Sources/KasumiMarkdown/MathAttachment.swift) and [export tests](../../Tests/KasumiMarkdownTests/ExportTests.swift)
 - [Presets and recovery](../../apps/macOS/Kasumi/MacExportConfiguration.swift) and [sheet state](../../apps/macOS/Kasumi/MacExportSheet.swift)
 - [Preview rendering](../../apps/macOS/Kasumi/MacExportPreview.swift) and [file export and printing](../../apps/macOS/Kasumi/MacExport.swift)

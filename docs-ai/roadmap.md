@@ -176,7 +176,7 @@ Retained after milestone closure; not prerequisites for starting Reader 2:
   apparent list. See [002.034](002-rendering-engine/034-technical-notes.md),
   [002.036](002-rendering-engine/036-display-math.md) and
   [002.037](002-rendering-engine/037-display-math-lists.md).
-- Block quotes keep one continuous bar across embedded lists. List markers
+- Block quotes keep one continuous bar across embedded lists, and list markers
   follow the nesting order. See [002.038](002-rendering-engine/038-quote-layout.md).
 - SVG labels place shifted and offset spans correctly and keep their CSS styles.
   See [002.035](002-rendering-engine/035-native-svg-text.md).

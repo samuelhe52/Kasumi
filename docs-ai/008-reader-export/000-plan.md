@@ -59,4 +59,4 @@ unverified and must be reported as such.
 - Updated 2026-11-16: implemented; simulator checks were curtailed by the maintainer-requested reboot. See [action and validation limits](001-action.md).
 - Updated 2026-11-17: added paper, margin and font-size choices and scaled export captions. See [export options](002-export-options.md).
 - Updated 2026-11-27: shared visual export options, native Mac Export, and semantic plain-text copy — see [Mac export and copy](003-mac-export-and-copy.md).
-- Updated 2026-12-17: redesigned Mac export around presets, saved settings and a live preview, with printing from the sheet and optional two-column PDF. See [Mac export redesign](004-mac-export-redesign.md).
+- Updated 2026-12-17: redesigned Mac export around presets and a live preview, and added two-column PDF. See [Mac export redesign](004-mac-export-redesign.md).

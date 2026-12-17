@@ -30,6 +30,11 @@ that fixes it; add one when a limitation is found and not fixed.
   whole formula appear as TeX source. `array` columns accept only `l`, `c` and
   `r`, not rules or paragraph columns. Row spacing such as `\\[4pt]` prints the
   bracketed length, and `\big`-style sizes are ignored. `\(...\)` cannot span lines.
+  A formula wider than its available space shrinks to fit with no minimum size,
+  so a long one can become hard to read.
+- Nesting: quote and list indentation has no depth cap. Deep nesting in a narrow
+  layout can push content past the right edge, where it is clipped. See
+  [quotes and lists](038-quote-layout.md).
 - Display math: `$$` and `\[` must open a line, and their closers must end one.
   Otherwise `$$x$$` is inline math and `\[x\]` is bracketed text. An unmatched
   `$$` can still pair with a later `$$` across blank lines or swallow a list item
@@ -63,7 +68,10 @@ that fixes it; add one when a limitation is found and not fixed.
   orphan control covers top-level prose only; list items, quotes and
   footnotes can still split one line from the rest. See
   [page breaks](033-headings-code-tabs-and-page-breaks.md).
-  Two-column PDFs keep wide content within one column and do not balance the last page.
+  Two-column PDFs do not span wide content across columns or balance the last
+  page. Content past the middle of the gap is clipped, which can cut hanging
+  punctuation when the gap is very narrow. See
+  [two-column PDF](../008-reader-export/004-mac-export-redesign.md#two-column-pdf).
   PDFs preserve resolvable links and internal destinations.
   See [PDF links](026-pdf-links.md).
   Long PNG/JPG require a complete bitmap, bounded by a configurable 128 MiB raw
