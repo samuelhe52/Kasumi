@@ -22,7 +22,7 @@ fileprivate final class ReaderExportJob {
     @ObservationIgnored private var identity = UUID()
 
     func start(
-        document: MarkdownDocument, title: String, style: RenderStyle, options: ReaderExportOptions,
+        document: MarkdownDocument, title: String, style: RenderStyle, options: ExportConfiguration,
         printOutput: Bool
     ) {
         guard !busy, sharedFile == nil, printFile == nil else { return }
@@ -38,7 +38,22 @@ fileprivate final class ReaderExportJob {
         let task = Task.detached(priority: .userInitiated) {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
             do {
-                try await options.write(document, title: title, style: style, to: url)
+                try Task.checkCancellation()
+                let output = options.resolvedStyle(style)
+                if options.format != .pdf, options.width - output.insets.left - output.insets.right < 20 {
+                    throw DocumentExportError.invalidGeometry
+                }
+                await DocumentExport.preloadImages(document)
+                try Task.checkCancellation()
+                try autoreleasepool {
+                    if options.format == .pdf {
+                        try DocumentExport.writePDF(
+                            document, style: output, options: options.pdfOptions(title: title), to: url)
+                    } else {
+                        try DocumentExport.writeImage(
+                            document, style: output, width: options.width, options: options.imageOptions, to: url)
+                    }
+                }
                 return url
             } catch {
                 try? FileManager.default.removeItem(at: folder)
@@ -100,78 +115,69 @@ struct ReaderExportSheet: View {
     let title: String
     let style: RenderStyle
     @Environment(\.dismiss) private var dismiss
-    @State private var options: ReaderExportOptions
+    @State private var format: ReaderExportFormat
+    @State private var drafts: [String: ExportDraft]
     @State private var job = ReaderExportJob()
 
     init(document: MarkdownDocument, title: String, style: RenderStyle) {
         self.document = document
         self.title = title
         self.style = style
-        _options = State(initialValue: ReaderExportOptions(style: style))
+        let library = ExportLibrary.load()
+        _format = State(initialValue: library.format)
+        _drafts = State(initialValue: library.recent)
+    }
+
+    private var draft: ExportDraft {
+        get { drafts[format.rawValue] ?? ExportDraft(configuration: .init(format: format)) }
+        nonmutating set { drafts[format.rawValue] = newValue }
+    }
+
+    private var presetPicker: some View {
+        let presets = ExportPreset.builtins(for: format)
+        let selected = presets.first { $0.id == draft.presetID }
+        let modified = selected?.configuration != draft.configuration
+        let selection = Binding<String?>(
+            get: { modified ? nil : selected?.id },
+            set: { id in
+                guard let preset = presets.first(where: { $0.id == id }) else { return }
+                draft = ExportDraft(presetID: preset.id, configuration: preset.configuration)
+            })
+        return Picker("Preset", selection: selection) {
+            ForEach(presets) { preset in
+                Text(preset.name).tag(Optional(preset.id))
+            }
+            if modified {
+                Text("\(selected?.name ?? "Reader") (Modified)").tag(String?.none).disabled(true)
+            }
+        }
     }
 
     var body: some View {
         NavigationStack {
             Form {
                 Section {
-                    Picker("Format", selection: $options.format.animation()) {
+                    Picker("Format", selection: $format.animation()) {
                         ForEach(ReaderExportFormat.allCases) { format in
                             Text(format.label).tag(format)
                         }
                     }
                     .accessibilityIdentifier("export-format")
-                    if options.format == .pdf {
-                        Picker("Paper Size", selection: $options.paper) {
-                            ForEach(PaperPreset.allCases) { preset in
-                                Text(verbatim: preset.label).tag(preset)
-                            }
-                        }
-                        Picker("Margins", selection: $options.margins) {
-                            ForEach(MarginPreset.allCases) { preset in
-                                Text(preset.label).tag(preset)
-                            }
-                        }
-                        Toggle("Page Numbers", isOn: $options.pageNumbers)
-                    } else {
-                        Stepper(value: $options.width, in: ReaderExportOptions.widthRange, step: ReaderExportOptions.widthStep) {
-                            Text("Layout Width: \(Int(options.width)) pt")
-                        }
-                        .accessibilityIdentifier("export-width")
-                        Picker("Resolution", selection: $options.scale) {
-                            ForEach(ReaderExportOptions.scales, id: \.self) { scale in
-                                Text("\(Int(scale))×").tag(scale)
-                            }
-                        }
-                        if options.format == .jpg {
-                            LabeledContent("JPG Quality") {
-                                Text(options.quality, format: .percent.precision(.fractionLength(0)))
-                            }
-                            Slider(value: $options.quality, in: ReaderExportOptions.qualityRange, step: ReaderExportOptions.qualityStep) {
-                                Text("JPG Quality")
-                            }
-                        }
-                    }
-                    Stepper(
-                        value: options.format == .pdf ? $options.pdfFontSize : $options.imageFontSize,
-                        in: ReaderExportOptions.fontSizeRange, step: 1
-                    ) {
-                        Text("Font Size: \(options.fontSize, specifier: "%.0f") pt")
-                            .contentTransition(.numericText())
-                            .animation(.default, value: options.fontSize)
-                    }
-                    .accessibilityIdentifier("export-font-size")
-                } footer: {
-                    // One Text keeps the footer's identity so a format change cross-fades it.
-                    Text(options.format.footer).contentTransition(.opacity)
+                    presetPicker
                 }
                 .disabled(locked)
-                .opacity(locked ? 0.4 : 1)
+                ReaderExportSettings(
+                    config: Binding(get: { draft.configuration }, set: { draft.configuration = $0 }),
+                    reader: style
+                )
+                .id(format)
+                .disabled(locked)
                 Section {
                     Button("Export and Share", systemImage: "square.and.arrow.up") { start(printOutput: false) }
                         .disabled(locked)
                         .opacity(locked ? 0.4 : 1)
                         .accessibilityIdentifier("export-share")
-                    if options.format == .pdf {
+                    if format == .pdf {
                         Button("Print", systemImage: "printer") { start(printOutput: true) }
                             .disabled(locked)
                             .opacity(locked ? 0.4 : 1)
@@ -199,8 +205,7 @@ struct ReaderExportSheet: View {
                 }
             }
             .sheet(item: $job.sharedFile, onDismiss: { job.clearFile() }) { file in
-                ExportShareSheet(url: file.url)
-                    .ignoresSafeArea()
+                ExportShareSheet(url: file.url, draft: draft).ignoresSafeArea()
             }
             .background {
                 ExportPrintPresenter(file: job.printFile) { error in
@@ -218,14 +223,23 @@ struct ReaderExportSheet: View {
 
     private func start(printOutput: Bool) {
         job.start(
-            document: document, title: title, style: style, options: options, printOutput: printOutput)
+            document: document, title: title, style: style, options: draft.configuration, printOutput: printOutput)
     }
 }
 
 fileprivate struct ExportShareSheet: UIViewControllerRepresentable {
     let url: URL
+    let draft: ExportDraft
     func makeUIViewController(context: Context) -> UIActivityViewController {
-        UIActivityViewController(activityItems: [url], applicationActivities: nil)
+        let controller = UIActivityViewController(activityItems: [url], applicationActivities: nil)
+        controller.completionWithItemsHandler = { [draft] _, completed, _, error in
+            guard completed, error == nil else { return }
+            var library = ExportLibrary.load()
+            library.format = draft.configuration.format
+            library.recent[library.format.rawValue] = draft
+            library.store()
+        }
+        return controller
     }
     func updateUIViewController(_ controller: UIActivityViewController, context: Context) {}
 }

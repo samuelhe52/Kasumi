@@ -2,7 +2,7 @@ import KasumiMarkdown
 import SwiftUI
 
 struct MacExportSettings: View {
-    @Binding var config: MacExportConfiguration
+    @Binding var config: ExportConfiguration
     let reader: RenderStyle
 
     var body: some View {
@@ -100,24 +100,19 @@ struct MacExportSettings: View {
                 Picker(
                     "Resolution",
                     selection: Binding(
-                        get: { ReaderExportOptions.scales.contains(config.scale) ? config.scale : 0 },
+                        get: { ExportConfiguration.scales.contains(config.scale) ? config.scale : 0 },
                         set: { if $0 > 0 { config.scale = $0 } }
                     )
                 ) {
-                    ForEach(ReaderExportOptions.scales, id: \.self) { Text("\(Int($0))×").tag($0) }
-                    if !ReaderExportOptions.scales.contains(config.scale) { Text("Custom").tag(0.0) }
+                    ForEach(ExportConfiguration.scales, id: \.self) { Text("\(Int($0))×").tag($0) }
+                    if !ExportConfiguration.scales.contains(config.scale) { Text("Custom").tag(0.0) }
                 }
                 ExportNumber(
                     "Scale", value: $config.scale, range: (1 / config.width)...(32768 / config.width), step: 0.1,
                     unit: "×")
                 ExportNumber(
                     "Output Width",
-                    value: Binding(
-                        get: { ceil(config.width * config.scale) },
-                        set: {
-                            let scale = $0 / config.width
-                            config.scale = ceil(scale * config.width) > $0 ? scale.nextDown : scale
-                        }), range: 1...32768, unit: "px", integer: true)
+                    value: $config.outputWidth, range: 1...32768, unit: "px", integer: true)
                 if config.format == .jpg {
                     ExportNumber("JPG Quality", value: $config.quality, range: 0...100, unit: "%", integer: true)
                     Slider(value: Binding(get: { config.quality }, set: { config.quality = $0.rounded() }), in: 0...100)
@@ -126,15 +121,15 @@ struct MacExportSettings: View {
             }
             Section("Layout") {
                 Picker("Content Width", selection: $config.measure) {
-                    Text("Reader").tag(MacExportConfiguration.Measure.reader)
-                    Text("Unlimited").tag(MacExportConfiguration.Measure.full)
-                    Text("Custom").tag(MacExportConfiguration.Measure.custom)
+                    Text("Reader").tag(ExportConfiguration.Measure.reader)
+                    Text("Unlimited").tag(ExportConfiguration.Measure.full)
+                    Text("Custom").tag(ExportConfiguration.Measure.custom)
                 }
                 if config.measure == .custom { ExportNumber("Maximum Width", value: $config.limit, range: 20...4096) }
                 Picker("Padding", selection: $config.padding) {
-                    Text("Reader").tag(MacExportConfiguration.Padding.reader)
-                    Text("Uniform").tag(MacExportConfiguration.Padding.uniform)
-                    Text("Individual").tag(MacExportConfiguration.Padding.individual)
+                    Text("Reader").tag(ExportConfiguration.Padding.reader)
+                    Text("Uniform").tag(ExportConfiguration.Padding.uniform)
+                    Text("Individual").tag(ExportConfiguration.Padding.individual)
                 }
                 if config.padding == .uniform {
                     ExportNumber("All Sides", value: $config.top, range: 0...1024)

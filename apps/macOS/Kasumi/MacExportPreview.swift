@@ -6,7 +6,7 @@ struct MacExportRequest: Equatable, Sendable {
     let revision: UUID
     let title: String
     let style: RenderStyle
-    let configuration: MacExportConfiguration
+    let configuration: ExportConfiguration
 
     func render(_ document: MarkdownDocument) async throws -> ExportContent {
         try Task.checkCancellation()

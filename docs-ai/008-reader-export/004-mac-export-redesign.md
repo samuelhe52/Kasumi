@@ -10,7 +10,7 @@
 
 The Mac export sheet had no preview, forgot its settings when closed, and could not print its output. There was also no layout suited to dense reference printing.
 
-The new sheet is Mac-only, and the iOS form keeps its options and defaults. Two library changes reach further: `PDFExportOptions` gains `columnCount` (default 1) and `columnGap`, and formulas too wide for their space now shrink in every reader and export.
+The sheet itself is Mac-only. [005](005-ios-export-settings.md) later gave iOS the same built-in presets and renderer settings. Two library changes reach further: `PDFExportOptions` gains `columnCount` (default 1) and `columnGap`, and formulas too wide for their space now shrink in every reader and export.
 
 ## Two-column PDF
 
@@ -45,7 +45,7 @@ Two choices prevent silent preset damage:
 - All open sheets share one `ExportPreferences` instance. Separate copies would let one window overwrite presets saved in another.
 - The settings form gets a new identity when the preset or format changes, and edits from the old form are ignored. Otherwise a focused field could write its old value into the new preset.
 
-If the stored library cannot be decoded as a whole, `MacExportLibrary.load` keeps each named preset and last-used setting that decodes on its own. It first copies the original data to the `export.library.v1.unreadable` defaults key. Only the first unreadable copy is kept, and the app has no interface for restoring it.
+If the stored library cannot be decoded as a whole, `ExportLibrary.load` keeps each named preset and last-used setting that decodes on its own. It first copies the original data to the `export.library.v1.unreadable` defaults key. Only the first unreadable copy is kept, and the app has no interface for restoring it.
 
 ## Preview and output
 
@@ -90,10 +90,10 @@ In the Mac app, Hyper Compact's preview and saved PDF had the same page count. P
 - The print panel showed the expected pages, but physical printing was not checked. An 18 pt margin may fall inside a printer's unprintable area.
 - Runtime checks did not cover preset recovery, simultaneous preset edits in several windows, external reloads, the second image preload or cancellation during rendering or saving.
 - No automated test covers the second preload, URL handling in the preview or hanging punctuation at the column gap.
-- Schema changes need a migration. Adding a required field to `MacExportConfiguration` would make every stored preset unreadable, and removing an enum case would drop the presets that use it.
+- Schema changes need a migration. Adding a required field to `ExportConfiguration` would make every stored preset unreadable, on the Mac and in iOS drafts,, and removing an enum case would drop the presets that use it.
 
 ## Refs
 
 - [PDF layout and drawing](../../Sources/KasumiMarkdown/DocumentExporter.swift), [formula scaling](../../Sources/KasumiMarkdown/MathAttachment.swift) and [export tests](../../Tests/KasumiMarkdownTests/ExportTests.swift)
-- [Presets and recovery](../../apps/macOS/Kasumi/MacExportConfiguration.swift) and [sheet state](../../apps/macOS/Kasumi/MacExportSheet.swift)
+- [Presets and recovery](../../apps/Common/ExportConfiguration.swift) and [sheet state](../../apps/macOS/Kasumi/MacExportSheet.swift)
 - [Preview rendering](../../apps/macOS/Kasumi/MacExportPreview.swift) and [file export and printing](../../apps/macOS/Kasumi/MacExport.swift)

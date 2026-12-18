@@ -1,7 +1,7 @@
 import Foundation
 import KasumiMarkdown
 
-struct MacExportConfiguration: Equatable, Codable, Sendable {
+struct ExportConfiguration: Equatable, Codable, Sendable {
     var format: ReaderExportFormat
     var themeID: String?
     var appearance: DocumentTheme.Appearance?
@@ -20,6 +20,16 @@ struct MacExportConfiguration: Equatable, Codable, Sendable {
 
     var width = 600.0
     var scale = 2.0
+    static let scales: [Double] = [1, 2, 3]
+
+    var outputWidth: Double {
+        get { ceil(width * scale) }
+        set {
+            let ratio = newValue / width
+            // Rendering rounds up, including floating-point overshoot.
+            scale = ratio * width > newValue ? ratio.nextDown : ratio
+        }
+    }
     var quality = 90.0
     enum Measure: String, Codable { case reader, full, custom }
     var measure = Measure.reader
@@ -104,13 +114,13 @@ struct MacExportConfiguration: Equatable, Codable, Sendable {
     }
 }
 
-struct MacExportPreset: Codable, Equatable, Identifiable {
+struct ExportPreset: Codable, Equatable, Identifiable {
     let id: String
     var name: String
-    var configuration: MacExportConfiguration
+    var configuration: ExportConfiguration
 
     static func builtins(for format: ReaderExportFormat) -> [Self] {
-        let reader = MacExportConfiguration(format: format)
+        let reader = ExportConfiguration(format: format)
         var result = [Self(id: "reader", name: "Reader", configuration: reader)]
         if format == .pdf {
             func printPreset(
@@ -160,15 +170,15 @@ struct MacExportPreset: Codable, Equatable, Identifiable {
     }
 }
 
-struct MacExportDraft: Codable, Equatable {
+struct ExportDraft: Codable, Equatable {
     var presetID = "reader"
-    var configuration: MacExportConfiguration
+    var configuration: ExportConfiguration
 }
 
-struct MacExportLibrary: Codable {
+struct ExportLibrary: Codable {
     static let key = "export.library.v1"
-    var saved: [MacExportPreset] = []
-    var recent: [String: MacExportDraft] = [:]
+    var saved: [ExportPreset] = []
+    var recent: [String: ExportDraft] = [:]
     var format = ReaderExportFormat.pdf
 
     static func load(from defaults: UserDefaults = .standard) -> Self {

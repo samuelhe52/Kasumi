@@ -4,7 +4,7 @@ import SwiftUI
 @MainActor @Observable
 private final class ExportPreferences {
     static let shared = ExportPreferences()
-    var library = MacExportLibrary.load() {
+    var library = ExportLibrary.load() {
         didSet { library.store() }
     }
 }
@@ -12,9 +12,9 @@ private final class ExportPreferences {
 struct MacExportSheet: View {
     let job: MacExportJob
     @State private var format: ReaderExportFormat
-    @State private var drafts: [String: MacExportDraft]
+    @State private var drafts: [String: ExportDraft]
     private let preferences = ExportPreferences.shared
-    private var saved: [MacExportPreset] {
+    private var saved: [ExportPreset] {
         get { preferences.library.saved }
         nonmutating set { preferences.library.saved = newValue }
     }
@@ -32,14 +32,14 @@ struct MacExportSheet: View {
         _drafts = State(initialValue: library.recent)
     }
 
-    private var draft: MacExportDraft {
-        get { drafts[format.rawValue] ?? MacExportDraft(configuration: MacExportConfiguration(format: format)) }
+    private var draft: ExportDraft {
+        get { drafts[format.rawValue] ?? ExportDraft(configuration: ExportConfiguration(format: format)) }
         nonmutating set { drafts[format.rawValue] = newValue }
     }
 
-    private var builtin: [MacExportPreset] { MacExportPreset.builtins(for: format) }
-    private var custom: [MacExportPreset] { saved.filter { $0.configuration.format == format } }
-    private var selected: MacExportPreset? { (builtin + custom).first { $0.id == draft.presetID } }
+    private var builtin: [ExportPreset] { ExportPreset.builtins(for: format) }
+    private var custom: [ExportPreset] { saved.filter { $0.configuration.format == format } }
+    private var selected: ExportPreset? { (builtin + custom).first { $0.id == draft.presetID } }
     private var modified: Bool { selected?.configuration != draft.configuration }
     private var cleanName: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var validName: Bool {
@@ -127,7 +127,7 @@ struct MacExportSheet: View {
                 if renaming, let index = saved.firstIndex(where: { $0.id == draft.presetID }) {
                     saved[index].name = cleanName
                 } else {
-                    let preset = MacExportPreset(
+                    let preset = ExportPreset(
                         id: UUID().uuidString, name: cleanName, configuration: draft.configuration)
                     saved.append(preset)
                     apply(preset)
@@ -205,13 +205,13 @@ struct MacExportSheet: View {
         naming = true
     }
 
-    private func apply(_ preset: MacExportPreset) {
+    private func apply(_ preset: ExportPreset) {
         editorID = UUID()
-        draft = MacExportDraft(presetID: preset.id, configuration: preset.configuration)
+        draft = ExportDraft(presetID: preset.id, configuration: preset.configuration)
     }
 
     // A focused field may finish editing as a preset replaces its form.
-    private var settingsBinding: Binding<MacExportConfiguration> {
+    private var settingsBinding: Binding<ExportConfiguration> {
         let identity = editorID
         let original = draft.configuration
         return Binding(

@@ -27,7 +27,7 @@ final class MacExportJob: NSObject, @MainActor PDFViewDelegate {
 
     init(session: MacReaderSession) { self.session = session }
 
-    func request(for configuration: MacExportConfiguration) -> MacExportRequest? {
+    func request(for configuration: ExportConfiguration) -> MacExportRequest? {
         guard session.document.previewIsCurrent, session.source.pendingText == nil,
             let snapshot = session.document.snapshot
         else { return nil }

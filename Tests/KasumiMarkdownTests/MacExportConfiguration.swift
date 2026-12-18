@@ -1,1 +1,0 @@
-../../apps/macOS/Kasumi/MacExportConfiguration.swift

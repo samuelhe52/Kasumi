@@ -1,5 +1,7 @@
 # 008.002 — Export options
 
+The paper and margin presets and caption scaling still apply. [005](005-ios-export-settings.md) supersedes the per-sheet font sizes: iOS now starts from a built-in preset or a remembered per-format draft.
+
 ## Context and change
 
 The maintainer requested more paper and margin presets, a runtime font-size

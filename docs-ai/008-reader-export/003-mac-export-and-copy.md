@@ -8,7 +8,7 @@ menu bar, without adding toolbar controls or RTF.
 
 ## Change
 
-[004](004-mac-export-redesign.md) supersedes the Mac export form, options and rendering flow described below, and extends the output lock to preview renders. The shared options still drive the iOS form. The save-panel ordering, File ▸ Print… and Copy Document As still apply.
+[004](004-mac-export-redesign.md) supersedes the Mac export form, options and rendering flow described below, and extends the output lock to preview renders. [005](005-ios-export-settings.md) moves the iOS form to the same configuration and retires the shared options struct. The save-panel ordering, File ▸ Print… and Copy Document As still apply.
 
 - **File ▸ Export…** and **File ▸ Print…** require a current preview, no pending
   Source edit, and no other output job. The export form is an AppKit document
