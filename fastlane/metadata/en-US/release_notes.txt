@@ -1,4 +1,3 @@
-- Headings are ragged-right by default instead of justified.
-- Code tabs line up on four-space stops.
-- PDF exports keep at least two lines of a paragraph on each side of a page break.
-- The reader no longer fades when you resize its window.
+- Customize export appearance and page layout, including two-column PDFs.
+- Improved rendering for equations, nested lists, and SVG images.
+- The reader now fills the screen in landscape.
