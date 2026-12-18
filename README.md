@@ -8,7 +8,7 @@
   <p>
     <a href="https://apps.apple.com/app/id6836632794"><img src="https://img.shields.io/itunes/v/6836632794?label=App%20Store" alt="Kasumi version on the App Store" /></a>
     <img src="https://img.shields.io/badge/platform-iOS%20%C2%B7%20iPadOS%2018%2B-34C759" alt="iOS and iPadOS 18 or later" />
-    <a href="https://github.com/samuelhe52/Kasumi/releases/tag/mac-v1.0.3"><img src="https://img.shields.io/badge/Mac-experimental%201.0.3-lightgrey" alt="Experimental Kasumi for Mac 1.0.3 download" /></a>
+    <a href="https://github.com/samuelhe52/Kasumi/releases/tag/mac-v1.0.4"><img src="https://img.shields.io/badge/Mac-experimental%201.0.4-lightgrey" alt="Experimental Kasumi for Mac 1.0.4 download" /></a>
     <img src="https://img.shields.io/badge/license-MIT-blue" alt="MIT License" />
   </p>
 </div>
@@ -21,7 +21,7 @@ Kasumi sets every page with its own typesetting engine: no web view, no `UITextV
 
 Download Kasumi from the [App Store](https://apps.apple.com/app/id6836632794), or join the public beta on [TestFlight](https://testflight.apple.com/join/yTy2vaSb).
 
-An experimental Mac app is available for download: [Kasumi for Mac 1.0.3](https://github.com/samuelhe52/Kasumi/releases/tag/mac-v1.0.3).
+An experimental Mac app is available for download: [Kasumi for Mac 1.0.4](https://github.com/samuelhe52/Kasumi/releases/tag/mac-v1.0.4).
 
 ## Screenshots
 
