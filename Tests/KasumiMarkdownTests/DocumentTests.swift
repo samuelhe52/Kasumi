@@ -285,6 +285,22 @@ import Testing
     #expect(blocks.map(\.sourceLines) == [1...1, 2...2, 3...3, 4...6])
 }
 
+@Test func imagesOnTheirOwnLineLeaveTheSurroundingText() {
+    let item = DocumentParser.parse("- text:\n  ![one](a.png)\n  after\n- next").blocks
+    #expect(item.map(\.kind) == [.paragraph, .image, .paragraph, .paragraph])
+    #expect(item.map(\.prefix) == ["•", "", "", "•"])
+    #expect(item.map(\.sourceLines) == [1...1, 2...2, 3...3, 4...4])
+    #expect(item[1].destination == "a.png")
+
+    // Images within a line, rows of badges, and an image that carries the marker stay inline.
+    let badge = "[![one](a.png)](https://example.com)"
+    for source in ["**text** ![one](a.png)", "\(badge)\n\(badge)", "see \(badge) here", "- ![one](a.png)\n  text"] {
+        #expect(DocumentParser.parse(source).blocks.map(\.kind) == [.paragraph])
+    }
+    let badges = DocumentParser.parse("text\n\(badge)\n\(badge)").blocks
+    #expect(badges.map(\.text) == ["text", "one one"])
+}
+
 @Test func displayMathRecoversInsideLaterListItems() {
     let ordered = DocumentParser.parse("$$\nunfinished\n1. First\n2. Second\n   $$\n   x\n   $$").blocks
     #expect(ordered.map(\.text) == ["$$ unfinished", "First", "Second", "\nx\n"])

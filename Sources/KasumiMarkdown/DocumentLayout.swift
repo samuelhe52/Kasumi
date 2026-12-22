@@ -648,9 +648,7 @@ enum DocumentTypesetter {
                     attr, x: left + inset, y: y, width: contentWidth, size: style.size * (isCode ? 0.88 : 1),
                     alignment: alignment, indent: indent, verbatim: isCode, isBodyParagraph: bodyParagraph)
                 // Han text and tall formulas sit lower than a Latin marker placed alone.
-                if let marker, !isCode, !isMath, let body = paragraphs.last, let line = body.paragraph.lines.first,
-                    !containsAttachment(line, in: body)
-                {
+                if let marker, !isCode, !isMath, let body = paragraphs.last, let line = body.paragraph.lines.first {
                     let shift = body.origin.y + line.origin.y - marker.baseline
                     paragraphs[marker.paragraph].origin.y += shift
                     // A bullet centers on lowercase Latin. Han glyphs center higher, which

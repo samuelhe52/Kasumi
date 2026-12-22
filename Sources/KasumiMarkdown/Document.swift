@@ -10,6 +10,8 @@ struct InlineRun: Equatable, Sendable {
     var traits: Set<Trait> = []
     var destination: String?
     var imageSource: String?
+    /// Source lines of an image that shares them with nothing else.
+    var imageLines: ClosedRange<Int>? = nil
     var imageWidth: Double?
     var imageHeight: Double?
     var footnoteLabel: String?
@@ -232,14 +234,33 @@ enum DocumentParser {
                             alignment: alignment, lines: lines)
                     }
                 }
-                if hasDisplayMath {
+                // An image on its own line below text stands apart from it. Consecutive
+                // images, such as badges, still flow side by side.
+                let separatesImages =
+                    node is Paragraph && runs.contains { $0.imageLines != nil }
+                    && runs.contains { !$0.traits.contains(.image) && $0.text.contains { !$0.isWhitespace } }
+                if hasDisplayMath || separatesImages {
                     // Each standalone marker has at most one soft or hard
                     // break on either side. Keep all other runs untouched.
                     func isBreak(_ index: Int) -> Bool {
                         runs.indices.contains(index) && (runs[index].text == " " || runs[index].text == "\n")
                     }
-                    for index in runs.indices where runs[index].text.utf8.first == 0xee {
-                        guard let math = extensions.math[runs[index].text], math.display else { continue }
+                    for index in runs.indices {
+                        // Image blocks draw no marker, so an image that opens a list item stays inline.
+                        if separatesImages, let lines = runs[index].imageLines, index > 0 || prefix.isEmpty {
+                            if index < 2 || runs[index - 2].imageLines == nil {
+                                prose(until: isBreak(index - 1) ? index - 1 : index, before: lines.lowerBound)
+                                start = index
+                                first = lines.lowerBound
+                            }
+                            if index + 2 >= runs.count || runs[index + 2].imageLines == nil {
+                                prose(until: index + 1, before: lines.upperBound + 1)
+                                start = index + (isBreak(index + 1) ? 2 : 1)
+                                first = lines.upperBound + 1
+                            }
+                            continue
+                        }
+                        guard runs[index].text.utf8.first == 0xee, let math = extensions.math[runs[index].text], math.display else { continue }
                         prose(until: isBreak(index - 1) ? index - 1 : index, before: math.sourceLines.lowerBound)
                         append(
                             node, kind: .math, runs: [InlineRun(math.text)], level: listDepth,
@@ -418,6 +439,12 @@ enum DocumentParser {
     ) -> [InlineRun] {
         var runs: [InlineRun] = []
         for child in node.children {
+            let first = runs.count
+            defer {
+                if runs.count == first + 1, runs[first].traits.contains(.image) {
+                    runs[first].imageLines = ownLines(of: child, in: node, extensions: extensions)
+                }
+            }
             if let html = child as? InlineHTML {
                 runs.append(contentsOf: context.runs(html.rawHTML))
             } else if !context.isHidden {
@@ -428,6 +455,19 @@ enum DocumentParser {
             }
         }
         return runs
+    }
+
+    private static func ownLines(
+        of child: any Markup, in parent: any Markup, extensions: MarkdownExtensions
+    ) -> ClosedRange<Int>? {
+        func isBreak(_ index: Int) -> Bool {
+            guard index >= 0, let sibling = parent.child(at: index) else { return true }
+            return sibling is SoftBreak || sibling is LineBreak
+        }
+        guard let range = child.range, isBreak(child.indexInParent - 1), isBreak(child.indexInParent + 1) else {
+            return nil
+        }
+        return extensions.sourceLine(range.lowerBound.line)...extensions.sourceLine(range.upperBound.line)
     }
 
     private static func inline(

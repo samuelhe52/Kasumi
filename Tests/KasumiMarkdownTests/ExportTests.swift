@@ -576,13 +576,21 @@ func twoColumnPDFFitsTheLastTermOfWideMath(delimiter: String) throws {
 
     @Test(arguments: [
         "- 最大正非规格化数：$(0.111 \\cdots 1)_2 \\times 2^{-126} = (1-2^{-23}) \\times 2^{-126} = 2^{-126}-2^{-149}$",
-        "- 总线使用方式：\n  ![](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2MDAiIGhlaWdodD0iNjAiPjxyZWN0IHdpZHRoPSI2MDAiIGhlaWdodD0iNjAiLz48L3N2Zz4=)"
+        "- 总线使用方式： ![](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2MDAiIGhlaWdodD0iNjAiPjxyZWN0IHdpZHRoPSI2MDAiIGhlaWdodD0iNjAiLz48L3N2Zz4=)"
     ])
     func wideAttachmentsDoNotStackTheTextBeforeThem(source: String) throws {
         let item = try #require(try layout(source).paragraphs.last)
         #expect(item.paragraph.lines.count == 2)
         #expect(item.paragraph.lines.allSatisfy { $0.width <= columnWidth })
         #expect(!item.paragraph.attributed.string.contains("unavailable"))
+    }
+
+    @Test func markersFollowTextBesideATallImage() throws {
+        let svg = Data(#"<svg xmlns="http://www.w3.org/2000/svg" width="60" height="90"/>"#.utf8).base64EncodedString()
+        let layout = try layout("1. text ![](data:image/svg+xml;base64,\(svg))")
+        let lines = layout.paragraphs.map { $0.origin.y + $0.paragraph.lines[0].origin.y }
+        #expect(lines.count == 2 && lines[1] > 80)
+        #expect(abs(lines[0] - lines[1]) < 0.01)
     }
 
     @Test func wideTablesShrinkInsteadOfBreakingWordsAndShareBaselines() throws {
