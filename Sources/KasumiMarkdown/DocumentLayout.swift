@@ -687,7 +687,16 @@ enum DocumentTypesetter {
                         // Center the outer ends on the cap-height band, not the leading below each line.
                         let center = placed.origin.y - defaultFont.capHeight / 2
                         let halfLine = style.size * style.lineSpacing / 2
-                        extendQuotes(from: center + first.origin.y - halfLine, to: center + last.origin.y + halfLine)
+                        var start = center + first.origin.y - halfLine
+                        var end = center + last.origin.y + halfLine
+                        // Images and tall formulas can reach past the band.
+                        if first.ascent > style.size * 1.5 {
+                            start = min(start, placed.origin.y + first.origin.y - first.ascent)
+                        }
+                        if last.descent > style.size {
+                            end = max(end, placed.origin.y + last.origin.y + last.descent)
+                        }
+                        extendQuotes(from: start, to: end)
                     } else {
                         extendQuotes(from: top, to: y)
                     }

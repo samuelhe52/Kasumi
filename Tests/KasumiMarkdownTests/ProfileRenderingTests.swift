@@ -265,6 +265,17 @@ func everyBlockKindCanOpenAnItemOrFootnote(block: String, sharesBaseline: Bool) 
     #expect(note.paragraphs.dropFirst().first?.paragraph.attributed.string == "1")
 }
 
+@Test func quoteBarsCoverTallContentOnTheirLines() throws {
+    let source = #"> text $\begin{pmatrix}1\\2\\3\\4\\5\end{pmatrix}$"#
+    let page = DocumentTypesetter.layout(DocumentParser.parse(source), width: 320, style: Typography(), insets: .zero)
+    let bar = try #require(page.rules.first)
+    let text = try #require(page.paragraphs.first)
+    let line = try #require(text.paragraph.lines.first)
+    #expect(line.ascent > 32 && line.descent > 16)
+    #expect(bar.start.y <= text.origin.y + line.origin.y - line.ascent)
+    #expect(bar.end.y >= text.origin.y + line.origin.y + line.descent)
+}
+
 @Test func profileThemeHighlightsAndCapsulesReachTheRaster() throws {
     let document = DocumentParser.parse("==highlight== and `capsule()`")
     var style = Typography().applying(ProfileValues([.codeCapsule: .flag(true)]))
