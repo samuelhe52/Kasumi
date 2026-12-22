@@ -61,3 +61,4 @@ unverified and must be reported as such.
 - Updated 2026-11-27: shared visual export options, native Mac Export, and semantic plain-text copy — see [Mac export and copy](003-mac-export-and-copy.md).
 - Updated 2026-12-17: redesigned Mac export around presets and a live preview, and added two-column PDF. See [Mac export redesign](004-mac-export-redesign.md).
 - Updated 2026-12-18: iOS shares the built-in presets and renderer settings, but not the Mac form, preview or named presets, and remembers per-format drafts after a completed share. See [iOS export settings](005-ios-export-settings.md).
+- Updated 2026-12-22: tightened lists and Chinese line spacing, and fixed wide formulas, wide tables and column breaks. See [compact layout](006-compact-layout.md).

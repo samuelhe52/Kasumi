@@ -45,8 +45,8 @@ that fixes it; add one when a limitation is found and not fixed.
 - Diagrams: rich HTML labels and sequence actor link menus are unsupported.
   Rendered labels support selection and Find. Flowchart and class nodes
   support URL links. See [diagram interactions](027-diagram-interactions.md).
-- Tables: document-based exports fit every column to the page and may still wrap
-  heavily at very narrow widths. Compact tables are centered; overflowing reader
+- Tables: document-based exports fit every column to the page. They shrink the text
+  to as little as 60% before breaking words; see [compact layout](../008-reader-export/006-compact-layout.md). Compact tables are centered; overflowing reader
   tables start at the left edge of the reading measure. Snapshot image exports
   of a scrollable `RenderedDocument` capture its initial table viewport. Reader scrolling is
   presentation state, separate from the immutable snapshot. See
