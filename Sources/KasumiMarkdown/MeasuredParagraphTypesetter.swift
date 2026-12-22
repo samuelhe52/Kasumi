@@ -111,11 +111,33 @@ enum MeasuredParagraphTypesetter {
                     adjustmentRatio: selected.storedRatio))
             // Font line gap is ignored: line spacing is explicit, and fallback faces
             // such as Hiragino carry a half-em gap that made their lines taller.
-            y = max(y + fontSize * lineSpacing, baseline + descent)
+            let next = y + fontSize * lineSpacing
+            y = max(next, baseline + (baseline + descent > next ? inkDescent(logical, in: attributed) : descent))
         }
         return ParagraphLayout(
             attributed: attributed, lines: lines, height: y, autoRagged: result.autoRagged,
             diagnostics: result.diagnostics.map(\.rawValue))
+    }
+
+    /// Songti, Kaiti and PingFang declare 1.4 em of height for glyphs drawn within
+    /// one em. Counting their full descent would override tighter line spacing.
+    private static func inkDescent(_ line: CTLine, in attributed: NSAttributedString) -> CGFloat {
+        let text = attributed.string as NSString
+        var result: CGFloat = 0
+        for run in CTLineGetGlyphRuns(line) as! [CTRun] {
+            var descent: CGFloat = 0
+            CTRunGetTypographicBounds(run, CFRange(), nil, &descent, nil)
+            let location = CTRunGetStringRange(run).location
+            if location < text.length,
+                let character = text.substring(with: text.rangeOfComposedCharacterSequence(at: location)).first,
+                CJKFontRole.usesHanFont(character),
+                let font = (CTRunGetAttributes(run) as NSDictionary)[kCTFontAttributeName] as! CTFont?
+            {
+                descent = min(descent, CTFontGetSize(font) * 0.15)
+            }
+            result = max(result, descent)
+        }
+        return result
     }
 }
 

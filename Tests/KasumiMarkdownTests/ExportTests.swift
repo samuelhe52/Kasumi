@@ -535,6 +535,24 @@ func twoColumnPDFFitsTheLastTermOfWideMath(delimiter: String) throws {
         return DocumentTypesetter.layout(DocumentParser.parse(source), width: columnWidth, style: style, insets: .zero)
     }
 
+    private func baselines(_ layout: DocumentLayout) -> [CGFloat] {
+        layout.paragraphs.filter { !$0.isMarker }.flatMap { item in
+            item.paragraph.lines.map { item.origin.y + $0.origin.y }
+        }
+    }
+
+    @Test func listItemsAndHanLinesFollowTheRequestedLineSpacing() throws {
+        let text = String(repeating: "计算机硬件由存储器和运算器组成", count: 4)
+        let layout = try layout("- \(text)\n- 第二代\n  - 晶体管\n- 第三代\n\n正文段落。")
+        let positions = baselines(layout)
+        #expect(positions.count > 6)
+        for (above, below) in zip(positions, positions.dropFirst()) { #expect(abs(below - above - 9 * 1.25) < 0.01) }
+
+        // Declared Han heights overlap here; the lines must still paginate apart.
+        let pages = try DocumentPaginator.pages(for: layout, contentHeight: 36)
+        #expect(pages.count > 2 && pages.allSatisfy { $0.scale == 1 })
+    }
+
     @Test(arguments: [
         "- 最大正非规格化数：$(0.111 \\cdots 1)_2 \\times 2^{-126} = (1-2^{-23}) \\times 2^{-126} = 2^{-126}-2^{-149}$",
         "- 总线使用方式：\n  ![](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2MDAiIGhlaWdodD0iNjAiPjxyZWN0IHdpZHRoPSI2MDAiIGhlaWdodD0iNjAiLz48L3N2Zz4=)"

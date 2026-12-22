@@ -29,12 +29,17 @@ enum DocumentPaginator {
 
     static func pages(for layout: DocumentLayout, contentHeight: CGFloat) throws -> [DocumentPageSlice] {
         var bands: [PaginationBand] = []
-        for (paragraph, item) in layout.paragraphs.enumerated() {
+        // A marker shares its item's first line.
+        for (paragraph, item) in layout.paragraphs.enumerated() where !item.isMarker {
             let heading = layout.headingPositions.values.contains { abs($0 - item.origin.y) < 0.01 }
-            let count = item.paragraph.lines.count
-            for (index, line) in item.paragraph.lines.enumerated() {
+            let lines = item.paragraph.lines
+            let count = lines.count
+            for (index, line) in lines.enumerated() {
                 let top = item.origin.y + line.origin.y - line.ascent
-                let bottom = item.origin.y + line.origin.y + line.descent
+                // Declared font heights can overlap under tight line spacing.
+                let limit =
+                    index + 1 < count ? lines[index + 1].origin.y - lines[index + 1].ascent : item.paragraph.height
+                let bottom = item.origin.y + min(line.origin.y + line.descent, limit)
                 let proseLine =
                     item.isBodyParagraph && count > 1
                     ? PaginationBand.ProseLine(paragraph: paragraph, index: index, count: count) : nil

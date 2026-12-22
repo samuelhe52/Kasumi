@@ -9,10 +9,11 @@ import Foundation
 
 struct PlacedText {
     let paragraph: ParagraphLayout
-    let origin: CGPoint
+    var origin: CGPoint
     let textOffset: Int
     var tableIndex: Int? = nil
     var isBodyParagraph = false
+    var isMarker = false
     var bounds: CGRect {
         CGRect(
             x: origin.x, y: origin.y,
@@ -28,7 +29,7 @@ struct PlacedText {
     }
 }
 struct PaintedRect {
-    let rect: CGRect
+    var rect: CGRect
     let color: PlatformColor
     var radius: CGFloat = 0
     var tableIndex: Int? = nil
@@ -378,11 +379,11 @@ enum DocumentTypesetter {
                 extendQuotes(from: diagramTop, to: y)
                 y += style.size * 0.65
             } else if block.kind == .rule {
-                y += 12
+                y += style.size * 0.75
                 rules.append(
                     PaintedRule(
                         start: CGPoint(x: left, y: y), end: CGPoint(x: left + measure, y: y), color: style.ruleColor))
-                y += 20
+                y += style.size * 1.25
                 extendQuotes(from: top, to: y)
             } else if block.kind == .table, let first = block.rows.first, !first.isEmpty {
                 let grid = style.profileValues.resolved(.tableStyle).string == "grid"
@@ -513,15 +514,18 @@ enum DocumentTypesetter {
                     }
                 }
                 let contentWidth = max(12, measure - inset - codePadding.right)
+                var marker: (paragraph: Int, bullet: Int?, baseline: CGFloat)?
                 if !block.prefix.isEmpty {
                     let slot = column.slot
                     let x = pageLeft + column.markerX
-                    let marker = NSMutableAttributedString(
+                    let label = NSMutableAttributedString(
                         attributedString: attributed([InlineRun(block.prefix)], allowPlaceholder: false))
+                    var bullet: Int?
                     if block.prefix == "•" {
-                        marker.addAttribute(
+                        label.addAttribute(
                             .foregroundColor, value: PlatformColor.clear,
-                            range: NSRange(location: 0, length: marker.length))
+                            range: NSRange(location: 0, length: label.length))
+                        bullet = backgrounds.count
                         let baseline = max(defaultFont.ascender, style.size)
                         backgrounds.append(
                             PaintedRect(
@@ -531,7 +535,12 @@ enum DocumentTypesetter {
                                     width: bulletDiameter, height: bulletDiameter), color: style.textColor,
                                 radius: bulletDiameter / 2))
                     }
-                    _ = place(marker, x: x, y: y, width: slot + 1, size: style.size, alignment: .trailing)
+                    let index = paragraphs.count
+                    _ = place(label, x: x, y: y, width: slot + 1, size: style.size, alignment: .trailing)
+                    paragraphs[index].isMarker = true
+                    if let line = paragraphs[index].paragraph.lines.first {
+                        marker = (index, bullet, y + line.origin.y)
+                    }
                 }
                 let top = y
                 if isCode { y += (codeStyle.caption?.height ?? 0) + codePadding.top }
@@ -578,6 +587,18 @@ enum DocumentTypesetter {
                 y += place(
                     attr, x: left + inset, y: y, width: contentWidth, size: style.size * (isCode ? 0.88 : 1),
                     alignment: alignment, indent: indent, verbatim: isCode, isBodyParagraph: bodyParagraph)
+                // Han text and tall formulas sit lower than a Latin marker placed alone.
+                if let marker, !isCode, !isMath, let body = paragraphs.last, let line = body.paragraph.lines.first,
+                    !containsAttachment(line, in: body)
+                {
+                    let shift = body.origin.y + line.origin.y - marker.baseline
+                    paragraphs[marker.paragraph].origin.y += shift
+                    // A bullet centers on lowercase Latin. Han glyphs center higher, which
+                    // offsets their lower baseline; follow only taller content.
+                    if let bullet = marker.bullet {
+                        backgrounds[bullet].rect.origin.y += max(0, shift - style.size * 0.06)
+                    }
+                }
                 if column.quoteID != nil, !isCode {
                     if !isMath, let placed = paragraphs.last, let first = placed.paragraph.lines.first,
                         let last = placed.paragraph.lines.last
@@ -630,10 +651,15 @@ enum DocumentTypesetter {
                 let nextIsBody =
                     next?.kind == .paragraph && next?.level == 0 && next?.prefix.isEmpty == true
                     && next?.footnoteLabel == nil
-                y +=
-                    style.size
-                    * (bodyParagraph
-                        ? (nextIsBody ? style.paraSpaceBetween : style.paraSpaceAfter) : style.paraSpaceAfter)
+                // Markers separate list items as an indent separates paragraphs, so
+                // the indented style spaces both alike.
+                let nextIsItem = next?.prefix.isEmpty == false && next?.kind == block.kind && !isCode
+                let spaceAfter =
+                    bodyParagraph && nextIsBody
+                    ? style.paraSpaceBetween
+                    : nextIsItem || (nextIsBody && !block.prefix.isEmpty) || next?.kind == .math
+                        ? min(style.paraSpaceBetween, style.paraSpaceAfter) : style.paraSpaceAfter
+                y += style.size * spaceAfter
             }
         }
         let semantic =
@@ -648,6 +674,18 @@ enum DocumentTypesetter {
             anchorPositions: anchors, imageBounds: imageBounds, readerImages: readerImages,
             paginationGroups: paginationGroups, tables: tables,
             codeBlocks: codeBlocks, semanticContent: semantic, diagrams: diagrams, sourceBlocks: sourceBlocks)
+    }
+
+    /// Images and diagrams record their page bounds when placed, so their lines must not move.
+    private static func containsAttachment(_ line: ShapedLine, in placed: PlacedText) -> Bool {
+        var found = false
+        placed.paragraph.attributed.enumerateAttributes(in: line.range) { values, _, stop in
+            if values[.kasumiImage] != nil || values[.kasumiDiagram] != nil {
+                found = true
+                stop.pointee = true
+            }
+        }
+        return found
     }
 
     static func anchorSlug(_ text: String) -> String {
@@ -721,8 +759,9 @@ enum DocumentTypesetter {
             for line in item.paragraph.lines {
                 if let sourceRange {
                     let top = item.origin.y + line.origin.y - line.ascent
-                    let bottom = item.origin.y + line.origin.y + line.descent
-                    guard bottom > sourceRange.lowerBound, top < sourceRange.upperBound else { continue }
+                    // Tightly spaced lines overlap; a page shows only those based on it.
+                    let baseline = item.origin.y + line.origin.y
+                    guard baseline > sourceRange.lowerBound, top < sourceRange.upperBound else { continue }
                 }
                 // Include a generous em-sized allowance for italic glyph ink
                 // beyond advances, accents and decoration. This keeps a page
