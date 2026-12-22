@@ -563,4 +563,15 @@ func twoColumnPDFFitsTheLastTermOfWideMath(delimiter: String) throws {
         #expect(item.paragraph.lines.allSatisfy { $0.width <= columnWidth })
         #expect(!item.paragraph.attributed.string.contains("unavailable"))
     }
+
+    @Test func wideTablesShrinkInsteadOfBreakingWordsAndShareBaselines() throws {
+        let headers = ["指令", "RegDst", "ALUSrc", "ALUctr", "MemWr", "ExtOp", "RegWr", "MemtoReg", "Branch", "Jump"]
+        let row = ["addiu", "0", "1", "ADDU", "0", "1", "1", "0", "0", "0"]
+        let source = [headers, headers.map { _ in "---" }, row].map { "| " + $0.joined(separator: " | ") + " |" }
+        let layout = try layout(source.joined(separator: "\n"))
+        #expect(layout.paragraphs.allSatisfy { $0.paragraph.lines.count == 1 })
+        let cells = layout.paragraphs.prefix(headers.count)
+        for (left, right) in zip(cells, cells.dropFirst()) { #expect(left.bounds.maxX < right.origin.x) }
+        #expect(Set(cells.map { (($0.origin.y + $0.paragraph.lines[0].origin.y) * 100).rounded() }).count == 1)
+    }
 }

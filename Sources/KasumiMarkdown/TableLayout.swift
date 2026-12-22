@@ -16,6 +16,8 @@ public struct RenderedTable: Identifiable, Sendable {
 
 struct TableColumns {
     private let minimum: [CGFloat]
+    /// The longest unbreakable word in each column, without the prose minimum.
+    private let words: [CGFloat]
     private let natural: [CGFloat]
     private let em: CGFloat
     private let padding: CGFloat
@@ -25,6 +27,7 @@ struct TableColumns {
         prepare: (NSAttributedString) -> ParagraphPreparation
     ) {
         var minimum = Array(repeating: padding * 2 + 1, count: count)
+        var words = minimum
         var unwrapped = Array(repeating: CGFloat(1), count: count)
         for row in cells {
             for (column, cell) in row.enumerated() where column < count {
@@ -42,12 +45,14 @@ struct TableColumns {
                 let text = cell.string
                 var start = text.startIndex
                 var word: CGFloat = 0
+                var tokens = 0
                 for boundary in UnicodeLineBreak.boundaries(in: text) {
                     let utf8 = text.utf8.index(text.utf8.startIndex, offsetBy: boundary.offset)
                     guard let end = String.Index(utf8, within: text), end >= start else { continue }
                     var token = String(text[start..<end])
                     token = token.trimmingCharacters(in: .whitespacesAndNewlines)
                     if !token.isEmpty {
+                        tokens += 1
                         let range = NSRange(start..<end, in: text)
                         let trimmed = (text as NSString).range(of: token, options: [], range: range)
                         let run = cell.attributedSubstring(from: trimmed)
@@ -61,22 +66,33 @@ struct TableColumns {
                 }
                 // Very long URLs/identifiers can still wrap within a cell.
                 let lower = min(natural, max(9 * em, min(word, 12 * em))) + padding * 2
+                // Core Text can measure a word slightly narrower than the engine.
+                let unbroken = tokens == 1 ? natural : min(natural, word * 1.03)
+                words[column] = max(words[column], min(unbroken, 12 * em) + padding * 2)
                 minimum[column] = max(minimum[column], lower)
                 unwrapped[column] = max(unwrapped[column], natural)
             }
         }
         self.minimum = minimum
+        self.words = words
         natural = unwrapped
         self.em = em
         self.padding = padding
     }
+
+    /// The part of its size a fitted table can keep without breaking words.
+    func wordScale(measure: CGFloat) -> CGFloat { min(1, measure / words.reduce(0, +)) }
 
     /// Satisfy short columns and prose minima first. Give prose its bounded
     /// preference before spending remaining measure on natural widths.
     func widths(measure: CGFloat, scrollable: Bool) -> [CGFloat] {
         let lower = minimum.reduce(0, +)
         if lower > measure {
-            return scrollable ? minimum : minimum.map { $0 * measure / lower }
+            if scrollable { return minimum }
+            let narrowest = words.reduce(0, +)
+            guard narrowest < measure else { return words.map { $0 * measure / narrowest } }
+            let fraction = (measure - narrowest) / (lower - narrowest)
+            return zip(words, minimum).map { $0 + ($1 - $0) * fraction }
         }
         let cap = max(12 * em, measure * 0.6)
         let preferred = zip(minimum, natural).map { max($0, min($1, cap) + padding * 2) }

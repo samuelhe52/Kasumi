@@ -388,25 +388,50 @@ enum DocumentTypesetter {
             } else if block.kind == .table, let first = block.rows.first, !first.isEmpty {
                 let grid = style.profileValues.resolved(.tableStyle).string == "grid"
                 let columns = first.count
-                let horizontalPadding = style.size * 0.6
-                let verticalPadding = style.size * 0.3
-                let cells = block.rows.enumerated().map { row, cells in
+                var size = CGFloat(style.size)
+                var horizontalPadding = size * 0.6
+                var cells = block.rows.enumerated().map { row, cells in
                     cells.map { attributed($0, heading: row == 0) }
                 }
+                // File exports cannot scroll. When even the longest words do not
+                // fit side by side, tighten the columns, then shrink the text.
+                if !scrollableTables, preparation == nil {
+                    func scale(padding: CGFloat) -> CGFloat {
+                        TableColumns(
+                            cells: cells, count: columns, em: size, padding: padding,
+                            options: ParagraphProfileOptions(values: paragraphValues)
+                        ) { ParagraphPreparation($0, fontSize: size, verbatim: false) }.wordScale(measure: measure)
+                    }
+                    if scale(padding: horizontalPadding) < 1 {
+                        // Optical sizes and rounded code sizes do not shrink in
+                        // proportion, so measure again after each step.
+                        let smallest = size * 0.6
+                        for _ in 0..<3 {
+                            let fitted = scale(padding: size * 0.3)
+                            guard fitted < 1, size > smallest else { break }
+                            size = max(smallest, size * fitted * 0.995)
+                            cells = block.rows.enumerated().map { row, cells in
+                                cells.map { attributed($0, size: size, heading: row == 0) }
+                            }
+                        }
+                        horizontalPadding = size * 0.3
+                    }
+                }
+                let verticalPadding = size * 0.3
                 let widths = viewport?.tableWidths[blockIndex] ?? {
                     let options = ParagraphProfileOptions(values: paragraphValues)
                     func build() -> TableColumns? {
                         guard !deferBlock else { return nil }
                         return TableColumns(
-                            cells: cells, count: columns, em: style.size, padding: horizontalPadding, options: options
+                            cells: cells, count: columns, em: size, padding: horizontalPadding, options: options
                         ) { cell in
-                            preparation?.paragraph(cell, fontSize: style.size, verbatim: false)
-                                ?? ParagraphPreparation(cell, fontSize: style.size, verbatim: false)
+                            preparation?.paragraph(cell, fontSize: size, verbatim: false)
+                                ?? ParagraphPreparation(cell, fontSize: size, verbatim: false)
                         }
                     }
                     let metrics = if let preparation {
                         preparation.tableColumns(
-                            block: blockIndex, rows: block.rows, em: style.size,
+                            block: blockIndex, rows: block.rows, em: size,
                             padding: horizontalPadding, options: options, build: build)
                     } else {
                         build()
@@ -424,14 +449,15 @@ enum DocumentTypesetter {
                 let ruleStart = rules.count
                 let top = y
                 for (rowIndex, row) in block.rows.enumerated() {
+                    let rowStart = paragraphs.count
                     let rowTop = y
                     var x = tableLeft
-                    var height: CGFloat = style.size * style.lineSpacing + verticalPadding * 2
+                    var height: CGFloat = size * style.lineSpacing + verticalPadding * 2
                     for (column, cell) in row.enumerated() where column < columns {
                         let attr =
                             cell.contains(where: { $0.traits.contains(.image) || $0.traits.contains(.math) })
                             ? attributed(
-                                cell, heading: rowIndex == 0,
+                                cell, size: size, heading: rowIndex == 0,
                                 attachmentWidth: max(1, widths[column] - horizontalPadding * 2))
                             : cells[rowIndex][column]
                         let alignment: ParagraphAlignment =
@@ -443,9 +469,20 @@ enum DocumentTypesetter {
                             height,
                             place(
                                 attr, x: x + horizontalPadding, y: y + verticalPadding,
-                                width: widths[column] - horizontalPadding * 2, size: style.size,
+                                width: widths[column] - horizontalPadding * 2, size: size,
                                 alignment: alignment) + verticalPadding * 2)
                         x += widths[column]
+                    }
+                    // Han and Latin faces have different ascents; share one baseline.
+                    let aligned = (rowStart..<paragraphs.count).filter { index in
+                        paragraphs[index].paragraph.lines.first.map { !containsAttachment($0, in: paragraphs[index]) }
+                            ?? false
+                    }
+                    let baseline = aligned.compactMap { paragraphs[$0].paragraph.lines.first?.origin.y }.max() ?? 0
+                    for index in aligned {
+                        let shift = baseline - paragraphs[index].paragraph.lines[0].origin.y
+                        paragraphs[index].origin.y += shift
+                        height = max(height, shift + paragraphs[index].paragraph.height + verticalPadding * 2)
                     }
                     if rowIndex == 0 {
                         backgrounds.append(
