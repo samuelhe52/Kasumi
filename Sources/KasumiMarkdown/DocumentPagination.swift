@@ -4,8 +4,13 @@ struct DocumentPageSlice {
     let range: Range<CGFloat>
     /// Oversized indivisible content is uniformly reduced to fit one page.
     let scale: CGFloat
-    /// Source decoration to repeat above a continued code block.
+    /// Code caption or table header to repeat above a continued block.
     var continuationHeader: Range<CGFloat>? = nil
+}
+
+struct ContinuedBlock {
+    let range: Range<CGFloat>
+    let header: Range<CGFloat>
 }
 
 struct PaginationBand {
@@ -17,6 +22,8 @@ struct PaginationBand {
 
     var range: Range<CGFloat>
     var keepWithNext = false
+    /// Like `keepWithNext`, but not when both would have to shrink to fit a page.
+    var introducesNext = false
     var proseLine: ProseLine? = nil
 }
 
@@ -40,27 +47,44 @@ enum DocumentPaginator {
                 let limit =
                     index + 1 < count ? lines[index + 1].origin.y - lines[index + 1].ascent : item.paragraph.height
                 let bottom = item.origin.y + min(line.origin.y + line.descent, limit)
+                let introducesImage = index + 1 < count && item.paragraph.attributed.isImage(lines[index + 1].range)
                 let proseLine =
                     item.isBodyParagraph && count > 1
                     ? PaginationBand.ProseLine(paragraph: paragraph, index: index, count: count) : nil
-                bands.append(PaginationBand(range: top..<max(top, bottom), keepWithNext: heading, proseLine: proseLine))
+                bands.append(
+                    PaginationBand(
+                        range: top..<max(top, bottom), keepWithNext: heading,
+                        introducesNext: introducesImage
+                            || index == count - 1 && layout.introductions.contains(paragraph),
+                        proseLine: proseLine))
             }
         }
         for rect in layout.imageBounds { bands.append(PaginationBand(range: rect.minY..<rect.maxY)) }
         for range in layout.paginationGroups { bands.append(PaginationBand(range: range)) }
+        for range in layout.introductoryGroups { bands.append(PaginationBand(range: range, introducesNext: true)) }
         // Quote bars span independent lines and list items. The PDF page clip
         // splits the stroke; treating it as content would shrink the whole quote.
-        for rule in layout.rules where !rule.isQuoteBar {
+        // Table rows already form groups; their shared rules would join them all.
+        for rule in layout.rules where !rule.isQuoteBar && rule.tableIndex == nil {
             let top = min(rule.start.y, rule.end.y) - rule.width / 2
             let bottom = max(rule.start.y, rule.end.y) + rule.width / 2
             bands.append(PaginationBand(range: top..<bottom))
         }
+        let code = layout.codeBlocks.map(\.block).filter { $0.captionFrame != nil }.map {
+            ContinuedBlock(
+                range: $0.frame.minY..<$0.frame.maxY, header: $0.frame.minY..<$0.contentFrame.minY)
+        }
+        // A header that fills much of the page would crowd out the rows.
+        let tables = layout.continuedTables.filter {
+            $0.header.upperBound - $0.header.lowerBound <= contentHeight / 3
+        }
         return try pages(
-            bands: bands, height: layout.height, contentHeight: contentHeight, codeBlocks: layout.codeBlocks)
+            bands: bands, height: layout.height, contentHeight: contentHeight,
+            continued: (code + tables).sorted { $0.range.lowerBound < $1.range.lowerBound })
     }
 
     static func pages(
-        bands: [PaginationBand], height: CGFloat, contentHeight: CGFloat, codeBlocks: [CodeBlockLayout] = []
+        bands: [PaginationBand], height: CGFloat, contentHeight: CGFloat, continued: [ContinuedBlock] = []
     ) throws -> [DocumentPageSlice] {
         guard height.isFinite, height >= 0, contentHeight.isFinite, contentHeight > 0,
             bands.allSatisfy({
@@ -70,9 +94,13 @@ enum DocumentPaginator {
         let sorted = bands.sorted { $0.range.lowerBound < $1.range.lowerBound }
         var indivisible: [IndivisibleBand] = []
         var pendingKeep = false
+        var pendingIntroduction = false
         for band in sorted where !band.range.isEmpty {
             let overlaps = indivisible.last.map { band.range.lowerBound < $0.range.upperBound } ?? false
-            if let last = indivisible.indices.last, pendingKeep || overlaps {
+            let introduced =
+                pendingIntroduction
+                && indivisible.last.map { band.range.upperBound - $0.range.lowerBound <= contentHeight } ?? false
+            if let last = indivisible.indices.last, pendingKeep || introduced || overlaps {
                 let prior = indivisible[last].range
                 indivisible[last].range = prior.lowerBound..<max(prior.upperBound, band.range.upperBound)
                 if let line = band.proseLine {
@@ -84,6 +112,7 @@ enum DocumentPaginator {
                     IndivisibleBand(range: band.range, firstProseLine: band.proseLine, lastProseLine: band.proseLine))
             }
             pendingKeep = (overlaps && pendingKeep) || band.keepWithNext
+            pendingIntroduction = (overlaps && pendingIntroduction) || band.introducesNext
         }
         // Ignore trailing paragraph separation so it cannot create a blank page.
         let end = indivisible.last?.range.upperBound ?? 0
@@ -91,16 +120,14 @@ enum DocumentPaginator {
         var start: CGFloat = 0
         var pages: [DocumentPageSlice] = []
         var bandIndex = 0
-        var codeIndex = 0
-        func continuationHeader(at start: CGFloat, codeIndex: inout Int) -> Range<CGFloat>? {
-            while codeIndex < codeBlocks.count, codeBlocks[codeIndex].block.frame.maxY <= start { codeIndex += 1 }
-            guard codeIndex < codeBlocks.count else { return nil }
-            let block = codeBlocks[codeIndex].block
-            guard block.captionFrame != nil, block.frame.minY < start, start < block.frame.maxY else { return nil }
-            return block.frame.minY..<block.contentFrame.minY
+        var blockIndex = 0
+        func continuationHeader(at start: CGFloat, blockIndex: inout Int) -> Range<CGFloat>? {
+            while blockIndex < continued.count, continued[blockIndex].range.upperBound <= start { blockIndex += 1 }
+            guard blockIndex < continued.count, continued[blockIndex].range.lowerBound < start else { return nil }
+            return continued[blockIndex].header
         }
         while start < end {
-            let header = continuationHeader(at: start, codeIndex: &codeIndex)
+            let header = continuationHeader(at: start, blockIndex: &blockIndex)
             let headerHeight = header.map { $0.upperBound - $0.lowerBound } ?? 0
             var cut = min(end, start + max(0, contentHeight - headerHeight))
             while bandIndex < indivisible.count, indivisible[bandIndex].range.upperBound <= start { bandIndex += 1 }
@@ -128,8 +155,8 @@ enum DocumentPaginator {
                     }
                     if boundary > firstBand, boundary < bandIndex {
                         let nextStart = indivisible[boundary].range.lowerBound
-                        var nextCodeIndex = codeIndex
-                        let nextHeader = continuationHeader(at: nextStart, codeIndex: &nextCodeIndex)
+                        var nextBlockIndex = blockIndex
+                        let nextHeader = continuationHeader(at: nextStart, blockIndex: &nextBlockIndex)
                         let nextHeaderHeight = nextHeader.map { $0.upperBound - $0.lowerBound } ?? 0
                         let nextLimit = nextStart + max(0, contentHeight - nextHeaderHeight)
                         if canPlaceProse(indivisible[boundary...], paragraph: next.paragraph, through: nextLimit) {

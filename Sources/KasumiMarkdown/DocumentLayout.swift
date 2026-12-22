@@ -76,6 +76,10 @@ struct DocumentLayout {
     var imageBounds: [CGRect]
     var readerImages: [PlacedReaderImage]
     var paginationGroups: [Range<CGFloat>]
+    /// Paragraphs that lead into the block after them, and groups that lead into the next group.
+    var introductions: Set<Int> = []
+    var introductoryGroups: [Range<CGFloat>] = []
+    var continuedTables: [ContinuedBlock] = []
     var tables: [RenderedTable] = []
     var codeBlocks: [CodeBlockLayout] = []
     var semanticContent: DocumentSemanticContent? = nil
@@ -167,6 +171,9 @@ enum DocumentTypesetter {
         var imageBounds: [CGRect] = []
         var readerImages: [PlacedReaderImage] = []
         var paginationGroups: [Range<CGFloat>] = []
+        var introductions: Set<Int> = []
+        var introductoryGroups: [Range<CGFloat>] = []
+        var continuedTables: [ContinuedBlock] = []
         var tables: [RenderedTable] = []
         var codeBlocks: [CodeBlockLayout] = []
         var diagrams: [Int: PlacedDiagram] = [:]
@@ -448,6 +455,7 @@ enum DocumentTypesetter {
                 let backgroundStart = backgrounds.count
                 let ruleStart = rules.count
                 let top = y
+                var rowTops: [CGFloat] = []
                 for (rowIndex, row) in block.rows.enumerated() {
                     let rowStart = paragraphs.count
                     let rowTop = y
@@ -491,7 +499,7 @@ enum DocumentTypesetter {
                                 color: theme.color("table_header_background")!))
                     }
                     y += height
-                    paginationGroups.append(rowTop..<y)
+                    rowTops.append(rowTop)
                     if rowIndex == 0 || grid {
                         rules.append(
                             PaintedRule(
@@ -513,6 +521,21 @@ enum DocumentTypesetter {
                         PaintedRule(
                             start: CGPoint(x: tableLeft, y: edge), end: CGPoint(x: tableLeft + tableWidth, y: edge),
                             color: style.textColor, width: 1.2))
+                }
+                // Keep the header with the first row and the last two rows together.
+                // The outer groups include the full width of the table's edge rules.
+                let rowEdges = [max(0, top - 0.6)] + rowTops.dropFirst(2) + [y + 0.6]
+                for (index, start) in rowEdges.dropLast().enumerated() {
+                    let group = start..<rowEdges[index + 1]
+                    if index == rowEdges.count - 3 {
+                        introductoryGroups.append(group)
+                    } else {
+                        paginationGroups.append(group)
+                    }
+                }
+                if rowTops.count > 2 {
+                    continuedTables.append(
+                        ContinuedBlock(range: top..<y, header: max(0, top - 0.6)..<(rowTops[1] + 0.5)))
                 }
                 let tableIndex = tables.count
                 for index in paragraphStart..<paragraphs.count { paragraphs[index].tableIndex = tableIndex }
@@ -670,15 +693,15 @@ enum DocumentTypesetter {
                         CodeBlockLayout(
                             id: block.id, frame: frame, contentFrame: contentFrame, language: block.language,
                             source: block.codeSource ?? block.text, style: style))
-                    // Keep the decorative header with the first code line, and
-                    // the rounded bottom padding with the final line. Long
+                    // Keep the decorative header with the first two code lines, and
+                    // the rounded bottom padding with the final two. Long
                     // blocks can still paginate between their ordinary lines.
                     var headerBottom = codeContentTop
-                    if let body = paragraphs.last, let first = body.paragraph.lines.first {
-                        headerBottom = max(headerBottom, body.origin.y + first.origin.y + first.descent)
+                    if let body = paragraphs.last, let second = body.paragraph.lines.prefix(2).last {
+                        headerBottom = max(headerBottom, body.origin.y + second.origin.y + second.descent)
                     }
                     if headerBottom > top { paginationGroups.append(top..<headerBottom) }
-                    if let last = paragraphs.last, let line = last.paragraph.lines.last {
+                    if let last = paragraphs.last, let line = last.paragraph.lines.suffix(2).first {
                         paginationGroups.append((last.origin.y + line.origin.y - line.ascent)..<y)
                     } else {
                         paginationGroups.append(top..<y)
@@ -688,6 +711,15 @@ enum DocumentTypesetter {
                 let nextIsBody =
                     next?.kind == .paragraph && next?.level == 0 && next?.prefix.isEmpty == true
                     && next?.footnoteLabel == nil
+                if !isCode, let placed = paragraphs.last {
+                    let text = block.text.trimmingCharacters(in: .whitespacesAndNewlines)
+                    let displays: [DocumentBlock.Kind] = [.table, .image, .diagram, .code]
+                    if text.hasSuffix(":") || text.hasSuffix("：")
+                        || placed.paragraph.lines.count == 1 && next.map({ displays.contains($0.kind) }) == true
+                    {
+                        introductions.insert(paragraphs.count - 1)
+                    }
+                }
                 // Markers separate list items as an indent separates paragraphs, so
                 // the indented style spaces both alike.
                 let nextIsItem = next?.prefix.isEmpty == false && next?.kind == block.kind && !isCode
@@ -709,7 +741,8 @@ enum DocumentTypesetter {
             textMap: textMap,
             paragraphs: paragraphs, backgrounds: backgrounds, rules: rules, headingPositions: headings,
             anchorPositions: anchors, imageBounds: imageBounds, readerImages: readerImages,
-            paginationGroups: paginationGroups, tables: tables,
+            paginationGroups: paginationGroups, introductions: introductions,
+            introductoryGroups: introductoryGroups, continuedTables: continuedTables, tables: tables,
             codeBlocks: codeBlocks, semanticContent: semantic, diagrams: diagrams, sourceBlocks: sourceBlocks)
     }
 

@@ -574,4 +574,16 @@ func twoColumnPDFFitsTheLastTermOfWideMath(delimiter: String) throws {
         for (left, right) in zip(cells, cells.dropFirst()) { #expect(left.bounds.maxX < right.origin.x) }
         #expect(Set(cells.map { (($0.origin.y + $0.paragraph.lines[0].origin.y) * 100).rounded() }).count == 1)
     }
+
+    @Test func leadInsStayWithTablesAndContinuedTablesRepeatTheirHeader() throws {
+        let rows = (1...12).map { "| \($0) | 行 |" }.joined(separator: "\n")
+        let layout = try layout("第一段。\n\n第二段。\n\n控制信号：\n\n| 序号 | 含义 |\n| --- | --- |\n\(rows)")
+        let leadIn = layout.paragraphs[2]
+        // Room for the lead-in and the header, but not for the first row.
+        let pages = try DocumentPaginator.pages(for: layout, contentHeight: leadIn.origin.y + 45)
+        #expect(abs(pages[0].range.upperBound - leadIn.origin.y) < 1)
+        #expect(pages[1].continuationHeader == nil)
+        #expect(pages.count > 2 && pages.dropFirst(2).allSatisfy { $0.continuationHeader != nil })
+        #expect(pages.allSatisfy { $0.scale == 1 })
+    }
 }
