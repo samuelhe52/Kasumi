@@ -100,6 +100,8 @@ enum MeasuredParagraphTypesetter {
                     line: line, x: CGFloat(x), width: CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil)))
             }
             let used = max(fragments.map { $0.x + $0.width }.max() ?? 0, hyphen.map { $0.x + $0.width } ?? 0)
+            // An image on its own line needs air below the text that leads into it.
+            if !lines.isEmpty, attributed.isImage(range) { y += fontSize * 0.4 }
             let baseline = y + max(ascent, fontSize)
             let offset = alignment == .trailing ? max(0, width - used) : 0
             lines.append(
@@ -114,6 +116,15 @@ enum MeasuredParagraphTypesetter {
         return ParagraphLayout(
             attributed: attributed, lines: lines, height: y, autoRagged: result.autoRagged,
             diagnostics: result.diagnostics.map(\.rawValue))
+    }
+}
+
+extension NSAttributedString {
+    /// Whether the range holds one image and nothing else but the space after it.
+    func isImage(_ range: NSRange) -> Bool {
+        guard (1...2).contains(range.length), attribute(.kasumiImage, at: range.location, effectiveRange: nil) != nil
+        else { return false }
+        return range.length == 1 || (string as NSString).character(at: range.location + 1) == 32
     }
 }
 

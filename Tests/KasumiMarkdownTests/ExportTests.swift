@@ -524,3 +524,25 @@ func twoColumnPDFFitsTheLastTermOfWideMath(delimiter: String) throws {
     for line in lines { #expect(text.components(separatedBy: line).count == 2) }
     #expect(pages.contains { ($0.string ?? "").components(separatedBy: "Swift").count == 3 })
 }
+
+@Suite struct CompactExportTests {
+    private let columnWidth: CGFloat = 272
+
+    private func layout(_ source: String) throws -> DocumentLayout {
+        let preset = try #require(ExportPreset.builtins(for: .pdf).first { $0.id == "hyper" })
+        var style = preset.configuration.resolvedStyle(RenderStyle()).typography
+        style.limitWidth = false
+        return DocumentTypesetter.layout(DocumentParser.parse(source), width: columnWidth, style: style, insets: .zero)
+    }
+
+    @Test(arguments: [
+        "- 最大正非规格化数：$(0.111 \\cdots 1)_2 \\times 2^{-126} = (1-2^{-23}) \\times 2^{-126} = 2^{-126}-2^{-149}$",
+        "- 总线使用方式：\n  ![](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2MDAiIGhlaWdodD0iNjAiPjxyZWN0IHdpZHRoPSI2MDAiIGhlaWdodD0iNjAiLz48L3N2Zz4=)"
+    ])
+    func wideAttachmentsDoNotStackTheTextBeforeThem(source: String) throws {
+        let item = try #require(try layout(source).paragraphs.last)
+        #expect(item.paragraph.lines.count == 2)
+        #expect(item.paragraph.lines.allSatisfy { $0.width <= columnWidth })
+        #expect(!item.paragraph.attributed.string.contains("unavailable"))
+    }
+}

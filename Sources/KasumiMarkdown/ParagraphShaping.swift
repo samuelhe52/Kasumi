@@ -88,6 +88,8 @@ enum ParagraphShaper {
                 let synthetic =
                     substring.attribute(.kasumiSemanticText, at: offset, effectiveRange: nil) as? String == ""
                     && text == "\u{FFFC}"
+                    // An image without alt text is still content.
+                    && substring.attribute(.kasumiImage, at: offset, effectiveRange: nil) == nil
                 if synthetic {
                     clusterIndices.append(nil)
                 } else {

@@ -113,6 +113,8 @@ enum ParagraphEngine {
         var end: Int
         var ratio: Float
         var allowHyphen = true
+        /// Too loose to justify; keeps its natural spacing.
+        var natural = false
     }
 
     /// Exact width-independent input. No drawing objects or mutable DP nodes
@@ -207,9 +209,19 @@ enum ParagraphEngine {
             alignment == .justified && !codeRagged && options.autoRaggedNarrow
             && (outerWidth > 0 ? outerWidth : width) < effectiveEm * options.autoRaggedMeasureEm
         let ragged = alignment != .justified || codeRagged || narrow
-        let breaks = selectBreaks(
-            items, width, (runs.first?.em ?? effectiveEm) * options.raggedStretch,
-            ragged, options, &diagnostics)
+        let raggedStretch = (runs.first?.em ?? effectiveEm) * options.raggedStretch
+        var breaks = selectBreaks(items, width, raggedStretch, ragged, options, &diagnostics)
+        // Before a wide formula or image no line may fall within the stretch
+        // limit. A lone character has no glue and escapes that limit, so the
+        // text would otherwise stack one character per line, or overflow.
+        func overflows(_ line: Break) -> Bool { line.ratio < -1 }
+        let hasAttachment = items.contains { $0.kind == .box && runs[$0.run].flags & 0x60 != 0 }
+        if hasAttachment, breaks.contains(where: { $0.ratio == 10_000 || overflows($0) }) {
+            var ignored: [ParagraphEngineDiagnostic] = []
+            let loose = selectBreaks(items, width, raggedStretch, ragged, options, &ignored, allowLoose: true)
+            let excess = breaks.filter(overflows).count - loose.filter(overflows).count
+            if !loose.isEmpty, excess > 0 || excess == 0 && loose.count < breaks.count { breaks = loose }
+        }
         var consumed = 0
         let lines = breaks.map { point in
             var line = emit(point, items, clusters, runs, width, ragged, codeRagged, alignment, options)
@@ -466,7 +478,7 @@ enum ParagraphEngine {
     }
     private static func selectBreaks(
         _ items: [Item], _ width: Float, _ raggedStretch: Float, _ ragged: Bool,
-        _ o: ParagraphProfileOptions, _ diagnostics: inout [ParagraphEngineDiagnostic]
+        _ o: ParagraphProfileOptions, _ diagnostics: inout [ParagraphEngineDiagnostic], allowLoose: Bool = false
     ) -> [Break] {
         var nodes = [Node(end: 0, predecessor: -1, cost: 0, fitness: 1, flagged: false, ratio: 0, start: 0)]
         var active = [0]
@@ -505,10 +517,13 @@ enum ParagraphEngine {
                 nodes[prior].accumulated = t
                 let r = ratio(t, item.kind == .penalty ? item.width : 0, width, raggedStretch, ragged, o)
                 if r >= -1 && !forced { remaining.append(prior) }
-                let accepted = r >= -1 && (r <= hardLimit || r == 10_000 || forced)
+                let accepted = r >= -1 && (r <= hardLimit || r == 10_000 || forced || allowLoose)
                 guard accepted else { continue }
                 let magnitude = abs(r)
                 var badness = magnitude * magnitude * magnitude * 100
+                // Cubing a loose ratio would leave no Float precision for the
+                // choice between the paragraph's ordinary lines.
+                if allowLoose, r > hardLimit { badness = hardLimit * hardLimit * hardLimit * 100 + min(r, 10_000) * 10 }
                 if r > tolerance { badness += 10_000 }
                 var term = o.linePenalty + badness
                 if item.kind == .penalty && item.penalty >= 0 { term += item.penalty }
@@ -583,7 +598,8 @@ enum ParagraphEngine {
         var cursor = finish
         while cursor != 0 {
             let n = nodes[cursor]
-            result.append(Break(start: n.start, end: n.end, ratio: n.ratio))
+            result.append(
+                Break(start: n.start, end: n.end, ratio: n.ratio, natural: allowLoose && n.ratio > hardLimit))
             cursor = n.predecessor
         }
         return result.reversed()
@@ -622,9 +638,10 @@ enum ParagraphEngine {
         var geometry =
             ragged
             ? (o.raggedShrink ? max(-1, min(0, line.ratio)) : 0) : max(-1, min(max(0.1, o.tolerance), line.ratio))
+        if line.natural { geometry = 0 }
         let boundary = items[line.end]
         let hyphen = line.allowHyphen && boundary.kind == .penalty && boundary.flagged
-        if !ragged && o.hangingPunctuation,
+        if !ragged && !line.natural && o.hangingPunctuation,
             let last = items[line.start..<line.end].last(where: { $0.kind == .box && !$0.range.isEmpty }),
             runs[last.run].flags & 0x40 == 0, let ci = last.range.last
         {
