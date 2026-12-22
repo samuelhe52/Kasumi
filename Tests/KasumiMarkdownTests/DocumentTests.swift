@@ -381,6 +381,14 @@ import Testing
     #expect(parsed.blocks.first?.runs.contains { $0.traits.contains(.math) } == true)
 }
 
+@Test func dollarPrefixedNamesAreNotMath() {
+    func math(_ source: String) -> [String] {
+        DocumentParser.parse(source).blocks.flatMap(\.runs).filter { $0.traits.contains(.math) }.map(\.text)
+    }
+    #expect(math("$31（$ra）放返回地址，lw $t1,20($s2)").isEmpty)
+    #expect(math("the $n$th term, $f(x)$（$y$）") == ["n", "f(x)", "y"])
+}
+
 @Test func mathMayContainMarkdownLikeTextButCannotStartInsideCode() {
     let source = #"""
         $x<y>z$ and \(a<b>c\) and `$x<y>z$`

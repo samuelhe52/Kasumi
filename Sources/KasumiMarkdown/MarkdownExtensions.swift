@@ -595,6 +595,13 @@ struct MarkdownExtensions {
         }
         func whitespace(_ byte: UInt8) -> Bool { byte == 32 || byte == 9 || byte == 10 || byte == 13 }
         func lineBreak(_ byte: UInt8) -> Bool { byte == 10 || byte == 13 }
+        // `$31（$ra）` and `$t1,20($s2)` name registers or variables. A second
+        // dollar between an opening bracket or comma and a letter starts another.
+        func opensName(_ index: Int) -> Bool {
+            guard index + 1 < bytes.count, (65...90).contains(bytes[index + 1] & 0xDF) else { return false }
+            let before = bytes[..<index]
+            return ["(", "[", "{", ",", "（", "，", "、"].contains { before.suffix($0.utf8.count).elementsEqual($0.utf8) }
+        }
         func lineNumber(at offset: Int) -> Int {
             var lower = 0
             var upper = lineStarts.count
@@ -663,6 +670,7 @@ struct MarkdownExtensions {
                         guard delimiter == 2 else {
                             if end > contentStart && !whitespace(bytes[end - 1])
                                 && !(end + 1 < bytes.count && (48...57).contains(bytes[end + 1]))
+                                && !opensName(end)
                             {
                                 found = end
                             }
