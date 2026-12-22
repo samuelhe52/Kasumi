@@ -522,6 +522,24 @@ import Testing
             let reference = try pixels(exact, top: 0)
             #expect(visible == reference)
         }
+        let opened = """
+            1. ```swift
+               let value = 42
+               ```
+            2. | A | B |
+               | --- | --- |
+               | one | two |
+            3. - ## Nested
+            4. ![image](missing.png)
+               caption
+
+
+            """
+        let items = MarkdownDocument(markdown: opened + source)
+        let lazy = await DocumentReflowSession(items, style: style).render(width: 400, viewportHeight: 500)
+        let eager = RenderedDocument(items, width: 400, style: style)
+        #expect(lazy.hasEstimatedGeometry)
+        #expect(try pixels(lazy, top: 0) == pixels(eager, top: 0))
         let giant = MarkdownDocument(markdown: String(repeating: "中文 English text ", count: 200))
         let single = await DocumentReflowSession(giant, style: style).render(width: 400, viewportHeight: 500)
         #expect(single.paragraphStatistics.total == 1 && single.paragraphStatistics.measured == 1)

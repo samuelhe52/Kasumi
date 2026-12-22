@@ -246,8 +246,7 @@ enum DocumentParser {
                         runs.indices.contains(index) && (runs[index].text == " " || runs[index].text == "\n")
                     }
                     for index in runs.indices {
-                        // Image blocks draw no marker, so an image that opens a list item stays inline.
-                        if separatesImages, let lines = runs[index].imageLines, index > 0 || prefix.isEmpty {
+                        if separatesImages, let lines = runs[index].imageLines {
                             if index < 2 || runs[index - 2].imageLines == nil {
                                 prose(until: isBreak(index - 1) ? index - 1 : index, before: lines.lowerBound)
                                 start = index

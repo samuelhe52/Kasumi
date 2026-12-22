@@ -300,8 +300,8 @@ enum DocumentTypesetter {
         for (blockIndex, block) in document.blocks.enumerated() {
             let top = y
             let column = block.containerID.map { columns[$0] } ?? ContainerColumn()
-            let left = pageLeft + column.inset
-            let measure = max(12, pageMeasure - column.inset)
+            var left = pageLeft + column.inset
+            var measure = max(12, pageMeasure - column.inset)
             func extendQuotes(from start: CGFloat, to end: CGFloat) {
                 var quote = column.quoteID
                 while let id = quote {
@@ -325,11 +325,21 @@ enum DocumentTypesetter {
             }
             preparationBlock = blockIndex
             preparationSlot = 0
+            // One block can open several items, as in `1. - text`. Outermost first.
+            var openedItems: [(column: ContainerColumn, marker: String)] = []
+            var container = block.containerID
+            while let id = container, document.containers[id].firstBlock == blockIndex {
+                if case .item(let marker, _) = document.containers[id].kind {
+                    openedItems.insert((columns[id], marker), at: 0)
+                }
+                container = document.containers[id].parent
+            }
+            let markerCount = openedItems.count + (block.footnoteLabel == nil ? 0 : 1)
             let count: Int
             if block.kind == .table, let first = block.rows.first {
-                count = block.rows.reduce(0) { $0 + min(first.count, $1.count) }
+                count = markerCount + block.rows.reduce(0) { $0 + min(first.count, $1.count) }
             } else {
-                count = 1 + (block.prefix.isEmpty ? 0 : 1) + (block.footnoteLabel == nil ? 0 : 1)
+                count = markerCount + 1
             }
             let selected =
                 viewport.map { viewport in
@@ -357,6 +367,70 @@ enum DocumentTypesetter {
                                     fallbackFont: style.font(size: style.size * 0.88, code: true)))
                     }!
             }
+            // Every kind of block can open an item or a footnote, so draw their markers first.
+            let isDiagram = block.kind == .diagram && style.mermaidEnabled
+            let markerTop = y + (block.kind == .math || isDiagram ? style.size * 0.5 : 0)
+            var markers: [(paragraph: Int, bullet: Int?, baseline: CGFloat)] = []
+            if let label = block.footnoteLabel, let display = block.footnoteDisplay {
+                // Styled like the in-text reference: script size, raised by the superscript shift.
+                let marker = attributed([InlineRun(display, traits: [.footnote])])
+                var markerAscent: CGFloat = 0
+                let markerWidth = CGFloat(
+                    CTLineGetTypographicBounds(CTLineCreateWithAttributedString(marker), &markerAscent, nil, nil))
+                // Footnote text shares the quote text column; the marker hangs before it.
+                let markerSep = style.size * style.profileValues.resolved(.footnoteMarkSep).number!
+                let inset = max(quoteStep, markerWidth + markerSep)
+                if anchors["fn-" + label] == nil {
+                    anchors["fn-" + label] = markerTop
+                    // Lines set their baseline at max(ascent, size); the raised marker's
+                    // ascent can exceed the size, so lift it to share the body baseline.
+                    _ = place(
+                        marker, x: left + inset - markerSep - markerWidth,
+                        y: markerTop - max(0, markerAscent - style.size),
+                        width: max(1, markerWidth + 1), size: style.size, alignment: .leading)
+                }
+                left += inset
+                measure = max(12, measure - inset)
+            }
+            for item in openedItems {
+                let slot = item.column.slot
+                let x = pageLeft + item.column.markerX
+                let label = NSMutableAttributedString(
+                    attributedString: attributed([InlineRun(item.marker)], allowPlaceholder: false))
+                var bullet: Int?
+                if item.marker == "•" {
+                    label.addAttribute(
+                        .foregroundColor, value: PlatformColor.clear, range: NSRange(location: 0, length: label.length))
+                    bullet = backgrounds.count
+                    let baseline = max(defaultFont.ascender, style.size)
+                    backgrounds.append(
+                        PaintedRect(
+                            rect: CGRect(
+                                x: x + (slot - bulletDiameter) / 2,
+                                y: markerTop + baseline - defaultFont.xHeight / 2 - bulletDiameter / 2,
+                                width: bulletDiameter, height: bulletDiameter), color: style.textColor,
+                            radius: bulletDiameter / 2))
+                }
+                let index = paragraphs.count
+                _ = place(label, x: x, y: markerTop, width: slot + 1, size: style.size, alignment: .trailing)
+                paragraphs[index].isMarker = true
+                if let line = paragraphs[index].paragraph.lines.first {
+                    markers.append((index, bullet, markerTop + line.origin.y))
+                }
+            }
+            // Han text, headings and tall formulas sit lower than a Latin marker placed alone.
+            // Markers of images and diagrams stay at the top.
+            func alignMarkers(to baseline: CGFloat) {
+                for marker in markers {
+                    let shift = baseline - marker.baseline
+                    paragraphs[marker.paragraph].origin.y += shift
+                    // A bullet centers on lowercase Latin. Han glyphs center higher, which
+                    // offsets their lower baseline; follow only taller content.
+                    if let bullet = marker.bullet {
+                        backgrounds[bullet].rect.origin.y += max(0, shift - style.size * 0.06)
+                    }
+                }
+            }
             if block.kind == .heading {
                 let size = style.size * style.headingScale(block.level)
                 let fontSize = style.headingSize(block.level)
@@ -371,6 +445,7 @@ enum DocumentTypesetter {
                 y += place(
                     attributed(block.runs, size: fontSize, heading: true, headingLevel: block.level, attachmentWidth: measure),
                     x: left, y: y, width: measure, size: size, alignment: block.alignment ?? style.headingAlignment)
+                if let line = paragraphs.last?.paragraph.lines.first { alignMarkers(to: headingTop + line.origin.y) }
                 extendQuotes(from: headingTop, to: y)
                 y += size * style.headingSpaceAfter
             } else if block.kind == .image {
@@ -379,7 +454,7 @@ enum DocumentTypesetter {
                     alignment: block.alignment ?? .centered)
                 extendQuotes(from: top, to: y)
                 y += style.size * 0.65
-            } else if block.kind == .diagram && style.mermaidEnabled, let diagram = diagram(block, measure: measure) {
+            } else if isDiagram, let diagram = diagram(block, measure: measure) {
                 y += style.size * 0.5
                 let diagramTop = y
                 y += place(diagram, x: left, y: y, width: measure, size: style.size, alignment: .centered)
@@ -493,6 +568,7 @@ enum DocumentTypesetter {
                         height = max(height, shift + paragraphs[index].paragraph.height + verticalPadding * 2)
                     }
                     if rowIndex == 0 {
+                        if !aligned.isEmpty { alignMarkers(to: rowTop + verticalPadding + baseline) }
                         backgrounds.append(
                             PaintedRect(
                                 rect: CGRect(x: tableLeft, y: y, width: tableWidth, height: height),
@@ -554,54 +630,8 @@ enum DocumentTypesetter {
                 let isMath = block.kind == .math
                 if isMath { y += style.size * 0.5 }
                 let codePadding = isCode ? codeStyle.padding(fitting: measure) : .zero
-                var inset = codePadding.left
-                if let label = block.footnoteLabel, let display = block.footnoteDisplay {
-                    // Styled like the in-text reference: script size, raised by the superscript shift.
-                    let marker = attributed([InlineRun(display, traits: [.footnote])])
-                    var markerAscent: CGFloat = 0
-                    let markerWidth = CGFloat(
-                        CTLineGetTypographicBounds(CTLineCreateWithAttributedString(marker), &markerAscent, nil, nil))
-                    // Footnote text shares the quote text column; the marker hangs before it.
-                    let markerSep = style.size * style.profileValues.resolved(.footnoteMarkSep).number!
-                    inset = max(inset, quoteStep, markerWidth + markerSep)
-                    if anchors["fn-" + label] == nil {
-                        anchors["fn-" + label] = y
-                        // Lines set their baseline at max(ascent, size); the raised marker's
-                        // ascent can exceed the size, so lift it to share the body baseline.
-                        _ = place(
-                            marker, x: left + inset - markerSep - markerWidth, y: y - max(0, markerAscent - style.size),
-                            width: max(1, markerWidth + 1), size: style.size, alignment: .leading)
-                    }
-                }
+                let inset = codePadding.left
                 let contentWidth = max(12, measure - inset - codePadding.right)
-                var marker: (paragraph: Int, bullet: Int?, baseline: CGFloat)?
-                if !block.prefix.isEmpty {
-                    let slot = column.slot
-                    let x = pageLeft + column.markerX
-                    let label = NSMutableAttributedString(
-                        attributedString: attributed([InlineRun(block.prefix)], allowPlaceholder: false))
-                    var bullet: Int?
-                    if block.prefix == "•" {
-                        label.addAttribute(
-                            .foregroundColor, value: PlatformColor.clear,
-                            range: NSRange(location: 0, length: label.length))
-                        bullet = backgrounds.count
-                        let baseline = max(defaultFont.ascender, style.size)
-                        backgrounds.append(
-                            PaintedRect(
-                                rect: CGRect(
-                                    x: x + (slot - bulletDiameter) / 2,
-                                    y: y + baseline - defaultFont.xHeight / 2 - bulletDiameter / 2,
-                                    width: bulletDiameter, height: bulletDiameter), color: style.textColor,
-                                radius: bulletDiameter / 2))
-                    }
-                    let index = paragraphs.count
-                    _ = place(label, x: x, y: y, width: slot + 1, size: style.size, alignment: .trailing)
-                    paragraphs[index].isMarker = true
-                    if let line = paragraphs[index].paragraph.lines.first {
-                        marker = (index, bullet, y + line.origin.y)
-                    }
-                }
                 let top = y
                 if isCode { y += (codeStyle.caption?.height ?? 0) + codePadding.top }
                 let codeContentTop = y
@@ -647,15 +677,8 @@ enum DocumentTypesetter {
                 y += place(
                     attr, x: left + inset, y: y, width: contentWidth, size: style.size * (isCode ? 0.88 : 1),
                     alignment: alignment, indent: indent, verbatim: isCode, isBodyParagraph: bodyParagraph)
-                // Han text and tall formulas sit lower than a Latin marker placed alone.
-                if let marker, !isCode, !isMath, let body = paragraphs.last, let line = body.paragraph.lines.first {
-                    let shift = body.origin.y + line.origin.y - marker.baseline
-                    paragraphs[marker.paragraph].origin.y += shift
-                    // A bullet centers on lowercase Latin. Han glyphs center higher, which
-                    // offsets their lower baseline; follow only taller content.
-                    if let bullet = marker.bullet {
-                        backgrounds[bullet].rect.origin.y += max(0, shift - style.size * 0.06)
-                    }
+                if let body = paragraphs.last, let line = body.paragraph.lines.first {
+                    alignMarkers(to: body.origin.y + line.origin.y)
                 }
                 if column.quoteID != nil, !isCode {
                     if !isMath, let placed = paragraphs.last, let first = placed.paragraph.lines.first,

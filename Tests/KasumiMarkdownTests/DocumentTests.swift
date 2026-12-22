@@ -292,9 +292,11 @@ import Testing
     #expect(item.map(\.sourceLines) == [1...1, 2...2, 3...3, 4...4])
     #expect(item[1].destination == "a.png")
 
-    // Images within a line, rows of badges, and an image that carries the marker stay inline.
+    #expect(DocumentParser.parse("- ![one](a.png)\n  text").blocks.map(\.kind) == [.image, .paragraph])
+
+    // Images within a line and rows of badges stay inline.
     let badge = "[![one](a.png)](https://example.com)"
-    for source in ["**text** ![one](a.png)", "\(badge)\n\(badge)", "see \(badge) here", "- ![one](a.png)\n  text"] {
+    for source in ["**text** ![one](a.png)", "\(badge)\n\(badge)", "see \(badge) here"] {
         #expect(DocumentParser.parse(source).blocks.map(\.kind) == [.paragraph])
     }
     let badges = DocumentParser.parse("text\n\(badge)\n\(badge)").blocks

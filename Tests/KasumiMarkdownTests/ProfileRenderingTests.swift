@@ -241,6 +241,30 @@ func profileHeadingAndTraditionalFacesStaySeparateFromBodySubstitution() throws 
     #expect(page.paragraphs.suffix(3).allSatisfy { $0.origin.x == one.origin.x })
 }
 
+@Test(arguments: [
+    ("text", true), ("# Heading", true), ("```c\n   int x;\n   ```", true), ("| a |\n   |---|\n   | 1 |", true),
+    ("$$\\frac{a}{b}$$", true), ("> quote", true), ("![](missing.png)\n   caption", false),
+    ("```mermaid\n   graph LR\n   A-->B\n   ```", false), ("---", false)
+])
+func everyBlockKindCanOpenAnItemOrFootnote(block: String, sharesBaseline: Bool) throws {
+    func layout(_ source: String) -> DocumentLayout {
+        DocumentTypesetter.layout(DocumentParser.parse(source), width: 320, style: Typography(), insets: .zero)
+    }
+    func baseline(_ item: PlacedText) throws -> CGFloat {
+        item.origin.y + (try #require(item.paragraph.lines.first)).origin.y
+    }
+    let list = layout("1. \(block)\n2. - nested")
+    let markers = list.paragraphs.filter(\.isMarker)
+    #expect(markers.map { $0.paragraph.attributed.string } == ["1.", "2.", "•"])
+    #expect(try baseline(markers[1]) == baseline(markers[2]))
+    #expect(markers[1].bounds.maxX < markers[2].origin.x)
+    if sharesBaseline { #expect(abs(try baseline(list.paragraphs[0]) - baseline(list.paragraphs[1])) < 0.01) }
+
+    let note = layout("See[^a].\n\n[^a]: \(block.replacingOccurrences(of: "\n", with: "\n "))")
+    #expect(note.anchorPositions["fn-a"] != nil)
+    #expect(note.paragraphs.dropFirst().first?.paragraph.attributed.string == "1")
+}
+
 @Test func profileThemeHighlightsAndCapsulesReachTheRaster() throws {
     let document = DocumentParser.parse("==highlight== and `capsule()`")
     var style = Typography().applying(ProfileValues([.codeCapsule: .flag(true)]))
