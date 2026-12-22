@@ -22,6 +22,7 @@ final class MacNavigatorSplit: NSSplitViewController, NSToolbarDelegate {
     private var navigator: NSSplitViewItem?
     private var inspector: NSSplitViewItem?
     private weak var sourceItem: NSToolbarItem?
+    private weak var workspaceView: NSView?
 
     init(session: MacReaderSession, undoManager: UndoManager?) {
         self.session = session
@@ -47,6 +48,7 @@ final class MacNavigatorSplit: NSSplitViewController, NSToolbarDelegate {
                 refreshSourceToolbar: { [weak self] in self?.refreshSourceToolbar() }))
         workspace.sceneBridgingOptions = []
         workspace.sizingOptions = []
+        workspaceView = workspace.view
         let detail = NSSplitViewItem(viewController: workspace)
         detail.automaticallyAdjustsSafeAreaInsets = false
         addSplitViewItem(detail)
@@ -152,6 +154,19 @@ final class MacNavigatorSplit: NSSplitViewController, NSToolbarDelegate {
         return item
     }
 
+    /// The view that handles the reader's scroll and selection keys.
+    var readerPage: NSView? {
+        func firstScrollView(in view: NSView) -> NSScrollView? {
+            (view as? NSScrollView) ?? view.subviews.lazy.compactMap(firstScrollView).first
+        }
+        return workspaceView.flatMap(firstScrollView)?.documentView
+    }
+
+    func showHistory() {
+        UserDefaults.standard.set(MacNavigator.Tab.history.rawValue, forKey: MacNavigator.Tab.key)
+        if !MacPane.navigator.isVisible { toggle(.navigator) }
+    }
+
     func toggle(_ pane: MacPane) {
         pane.isVisible.toggle()
         // AppKit reports unselected tabs as visible. Leave their split untouched until selection.
@@ -194,8 +209,11 @@ private struct MacNavigatorPane: View {
     let session: MacReaderSession
 
     var body: some View {
+        let documents = NSDocumentController.shared as? MacDocumentController
         MacNavigator(documentURL: session.document.fileURL) { url in
-            (NSDocumentController.shared as? MacDocumentController)?.open(url, from: session.window, fragment: nil)
+            documents?.open(url, from: session.window, fragment: nil)
+        } openHistory: { url in
+            documents?.openHistory(url, from: session.window)
         }
         .modifier(MacPaperWash())
     }

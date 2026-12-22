@@ -1,0 +1,1 @@
+../../apps/macOS/Kasumi/MacHistoryRecord.swift

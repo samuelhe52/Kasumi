@@ -2,8 +2,10 @@ import AppKit
 import SwiftUI
 
 struct MacNavigator: View {
-    private enum Tab: String {
-        case recent
+    enum Tab: String {
+        static let key = "mac.navigator-tab"
+
+        case history
         case folder
     }
 
@@ -20,8 +22,8 @@ struct MacNavigator: View {
 
     let documentURL: URL?
     let open: (URL) -> Void
-    @AppStorage("mac.navigator-tab") private var tab: Tab = .recent
-    @State private var recent: [FileItem] = []
+    let openHistory: (URL) -> Void
+    @AppStorage(Tab.key) private var tab: Tab = .history
     @State private var files: [FileItem] = []
 
     var body: some View {
@@ -30,7 +32,7 @@ struct MacNavigator: View {
 
         VStack(spacing: 8) {
             Picker("Navigator", selection: $tab) {
-                Text("Recent").tag(Tab.recent)
+                Text("History").tag(Tab.history)
                 Text("Workspace").tag(Tab.folder)
             }
             .labelsHidden()
@@ -39,43 +41,24 @@ struct MacNavigator: View {
             .padding(.horizontal, 8)
             .padding(.top, 6)
 
-            List {
-                switch tab {
-                case .recent:
-                    if recent.isEmpty { emptyRow("No recent files") }
-                    ForEach(recent) { row($0, currentURL: currentURL, showFolder: true) }
-                case .folder:
+            switch tab {
+            case .history:
+                MacHistoryList(currentURL: currentURL, open: openHistory)
+            case .folder:
+                List {
                     if let folder {
-                        Text(folder.lastPathComponent.isEmpty ? folder.path : folder.lastPathComponent)
-                            .font(.system(size: 12, weight: .semibold))
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
+                        MacNavigatorHeader(folder.lastPathComponent.isEmpty ? folder.path : folder.lastPathComponent)
                             .help(folder.path)
-                            .accessibilityAddTraits(.isHeader)
-                            .listRowInsets(EdgeInsets(top: 0, leading: 8, bottom: 0, trailing: 8))
-                            .listRowSeparator(.hidden)
-                        if files.isEmpty { emptyRow("No Markdown or text files") }
-                        ForEach(files) { row($0, currentURL: currentURL, showFolder: false) }
+                        if files.isEmpty { MacNavigatorMessage("No Markdown or text files") }
+                        ForEach(files) { row($0, currentURL: currentURL) }
                     } else {
-                        emptyRow("Save this document to browse its folder.")
+                        MacNavigatorMessage("Save this document to browse its folder.")
                     }
                 }
+                .modifier(MacNavigatorListStyle())
             }
-            .id(tab)
-            .listStyle(.plain)
-            .scrollContentBackground(.hidden)
-            .environment(\.defaultMinListRowHeight, 24)
         }
         .accessibilityIdentifier("mac-navigator")
-        .task(id: folder) {
-            let keyChanges = NotificationCenter.default.notifications(named: NSWindow.didBecomeKeyNotification)
-                .map { _ in () }
-            await refreshRecents()
-            for await _ in keyChanges {
-                guard !Task.isCancelled else { break }
-                await refreshRecents()
-            }
-        }
         .task(id: folder) {
             files = []
             guard let folder else { return }
@@ -95,12 +78,25 @@ struct MacNavigator: View {
         if !Task.isCancelled { self.files = files }
     }
 
-    private func row(_ item: FileItem, currentURL: URL?, showFolder: Bool) -> some View {
-        let url = item.url
-        let current = currentURL == url.standardizedFileURL
-        return Button {
-            open(url)
-        } label: {
+    private func row(_ item: FileItem, currentURL: URL?) -> some View {
+        MacNavigatorRow(url: item.url, isCurrent: currentURL == item.url.standardizedFileURL) {
+            open(item.url)
+        } detail: {
+            if let modified = item.modified {
+                Text(.currentDate, format: .reference(to: modified, maxFieldCount: 1))
+            }
+        }
+    }
+}
+
+struct MacNavigatorRow<Detail: View>: View {
+    let url: URL
+    let isCurrent: Bool
+    let action: () -> Void
+    @ViewBuilder let detail: Detail
+
+    var body: some View {
+        Button(action: action) {
             HStack(spacing: 8) {
                 Image(systemName: "doc.text")
                     .font(.system(size: 14))
@@ -111,9 +107,9 @@ struct MacNavigator: View {
                     Text(url.lastPathComponent)
                         .font(.system(size: 13))
                         .truncationMode(.middle)
-                    if showFolder || item.modified != nil {
-                        metadata(for: item, showFolder: showFolder)
-                    }
+                    HStack(spacing: 3) { detail }
+                        .font(.system(size: 10))
+                        .foregroundStyle(.secondary)
                 }
                 .lineLimit(1)
             }
@@ -126,39 +122,49 @@ struct MacNavigator: View {
         .listRowSeparator(.hidden)
         .listRowBackground(
             RoundedRectangle(cornerRadius: 6)
-                .fill(current ? Color.accentColor.opacity(0.20) : .clear)
+                .fill(isCurrent ? Color.accentColor.opacity(0.20) : .clear)
                 .padding(.horizontal, 7)
         )
-        .accessibilityAddTraits(current ? .isSelected : [])
+        .accessibilityAddTraits(isCurrent ? .isSelected : [])
         .help(url.path)
     }
+}
 
-    private func metadata(for item: FileItem, showFolder: Bool) -> some View {
-        HStack(spacing: 3) {
-            if showFolder {
-                Text(item.url.deletingLastPathComponent().lastPathComponent)
-            }
-            if let modified = item.modified {
-                if showFolder {
-                    Text("·").accessibilityHidden(true)
-                }
-                Text(.currentDate, format: .reference(to: modified, maxFieldCount: 1))
-                    .layoutPriority(1)
-            }
-        }
-        .font(.system(size: 10))
-        .foregroundStyle(.secondary)
+struct MacNavigatorHeader: View {
+    private let title: String
+
+    init(_ title: String) { self.title = title }
+
+    var body: some View {
+        Text(title)
+            .font(.system(size: 12, weight: .semibold))
+            .foregroundStyle(.secondary)
+            .lineLimit(1)
+            .accessibilityAddTraits(.isHeader)
+            .listRowInsets(EdgeInsets(top: 0, leading: 8, bottom: 0, trailing: 8))
+            .listRowSeparator(.hidden)
     }
+}
 
-    private func emptyRow(_ title: LocalizedStringKey) -> some View {
+struct MacNavigatorMessage: View {
+    private let title: LocalizedStringKey
+
+    init(_ title: LocalizedStringKey) { self.title = title }
+
+    var body: some View {
         Text(title)
             .font(.system(size: 12))
             .foregroundStyle(.secondary)
+            .listRowInsets(EdgeInsets(top: 0, leading: 8, bottom: 0, trailing: 8))
+            .listRowSeparator(.hidden)
     }
+}
 
-    private func refreshRecents() async {
-        let urls = Array(NSDocumentController.shared.recentDocumentURLs.prefix(8))
-        let items = await Task.detached(priority: .userInitiated) { urls.map(FileItem.init(url:)) }.value
-        if !Task.isCancelled { recent = items }
+struct MacNavigatorListStyle: ViewModifier {
+    func body(content: Content) -> some View {
+        content
+            .listStyle(.plain)
+            .scrollContentBackground(.hidden)
+            .environment(\.defaultMinListRowHeight, 24)
     }
 }

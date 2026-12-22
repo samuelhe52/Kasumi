@@ -63,6 +63,7 @@ final class MacAppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        MacHistory.shared.flush()
         if let tabShortcutMonitor { NSEvent.removeMonitor(tabShortcutMonitor) }
     }
 

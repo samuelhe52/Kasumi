@@ -133,6 +133,22 @@ final class MacDocument: NSDocument {
         updateEditedWindows()
     }
 
+    override func save(
+        to url: URL, ofType typeName: String, for saveOperation: SaveOperationType,
+        completionHandler: @escaping (Error?) -> Void
+    ) {
+        super.save(to: url, ofType: typeName, for: saveOperation) { [weak self] error in
+            if error == nil, let self, !isDraft, let fileURL {
+                switch saveOperation {
+                case .saveAsOperation: MacHistory.shared.opened(fileURL)
+                case .saveOperation, .autosaveInPlaceOperation: MacHistory.shared.refreshBookmark(for: fileURL)
+                default: break
+                }
+            }
+            completionHandler(error)
+        }
+    }
+
     override func canClose(
         withDelegate delegate: Any, shouldClose shouldCloseSelector: Selector?, contextInfo: UnsafeMutableRawPointer?
     ) {
@@ -190,6 +206,10 @@ final class MacDocument: NSDocument {
     private func fileLocationChanged() {
         guard let model = session?.document, model.fileURL != fileURL else { return }
         session?.viewport.flush()
+        // After Save As the old file still exists and keeps its own history.
+        if let old = model.fileURL, let new = fileURL, !FileManager.default.fileExists(atPath: old.path) {
+            MacHistory.shared.moved(from: old, to: new)
+        }
         model.setFileURL(fileURL)
         refreshEditability()
         startWatch()
@@ -207,6 +227,7 @@ final class MacDocument: NSDocument {
         watchTask?.cancel()
         watchTask = nil
         session?.viewport.flush()
+        if let fileURL, !isDraft, !isInViewingMode { MacHistory.shared.closed(fileURL) }
         super.close()
         session = nil
     }

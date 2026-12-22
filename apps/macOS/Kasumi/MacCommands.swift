@@ -8,7 +8,7 @@ enum MacReaderCommand {
     case bold, italic, link
     case heading(Int)
     case code, quote
-    case navigator, outline, source, actualSize
+    case navigator, outline, source, actualSize, history
     case zoom(Double)
     case moveHeading(Int)
     case selectTab(Int?)
@@ -36,7 +36,7 @@ enum MacReaderCommand {
         case .selectTab(let index):
             guard let group = session.window?.tabGroup else { return false }
             return index.map { group.windows.indices.contains($0) } ?? !group.windows.isEmpty
-        case .navigator, .outline:
+        case .navigator, .outline, .history:
             return true
         }
     }
@@ -73,6 +73,7 @@ enum MacReaderCommand {
         case .quote: session.source.apply(SourceFormatting.quote)
         case .navigator: (session.window?.contentViewController as? MacNavigatorSplit)?.toggle(.navigator)
         case .outline: (session.window?.contentViewController as? MacNavigatorSplit)?.toggle(.outline)
+        case .history: (session.window?.contentViewController as? MacNavigatorSplit)?.showHistory()
         case .source: session.toggleSource()
         case .actualSize: appearance.fontSize = ReaderAppearance.defaultFontSize
         case .zoom(let delta):
@@ -233,6 +234,17 @@ enum MacMenu {
         item(
             "Enter Full Screen", #selector(NSWindow.toggleFullScreen(_:)), "f",
             modifiers: [.command, .control], in: view)
+
+        let history = MacHistoryMenu(title: "History")
+        main.addItem(withTitle: history.title, action: nil, keyEquivalent: "").submenu = history
+        history.delegate = history
+        item(
+            "Reopen Last Closed File", #selector(MacDocumentController.reopenLastClosed(_:)), "t",
+            modifiers: [.command, .shift], in: history)
+        history.addItem(.separator())
+        // The menu inserts its files here.
+        reader("Show All History", .history, "y", in: history)
+        item("Clear History…", #selector(MacDocumentController.clearHistory(_:)), in: history)
 
         let go = menu("Go")
         reader(

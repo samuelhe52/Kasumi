@@ -82,7 +82,13 @@ final class MacDocumentWindowController: NSWindowController, NSMenuItemValidatio
     }
 
     func readerDidLayOut() {
+        guard !readerHasLayout else { return }
         readerHasLayout = true
+        // AppKit would otherwise give a new window's keyboard focus to the sidebar's search field.
+        guard (document as? MacDocument)?.session?.showingSource == false,
+            let page = (window?.contentViewController as? MacNavigatorSplit)?.readerPage
+        else { return }
+        window?.makeFirstResponder(page)
     }
 
     private static func poll(for limit: Duration, while condition: @MainActor () -> Bool) async {

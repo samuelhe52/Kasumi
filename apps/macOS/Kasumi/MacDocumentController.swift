@@ -19,7 +19,13 @@ final class MacDocumentController: NSDocumentController {
     ) {
         // AppKit otherwise tries to open a symlink as a distinct document type.
         let resolvedURL = url.standardizedFileURL.resolvingSymlinksInPath()
-        super.openDocument(withContentsOf: resolvedURL, display: displayDocument, completionHandler: completionHandler)
+        super.openDocument(withContentsOf: resolvedURL, display: displayDocument) { document, wasOpen, error in
+            // Window restoration reopens documents another way, so it adds no history.
+            if displayDocument, let document, !document.isDraft, let url = document.fileURL {
+                MacHistory.shared.opened(url)
+            }
+            completionHandler(document, wasOpen, error)
+        }
     }
 
     @objc func newSeparateWindow(_ sender: Any?) {
@@ -76,6 +82,51 @@ final class MacDocumentController: NSDocumentController {
             } else if let fragment {
                 (document as? MacDocument)?.session?.follow(fragment: fragment)
             }
+        }
+    }
+
+    // MARK: - History
+
+    func openHistory(_ url: URL, from source: NSWindow?) {
+        if let found = MacHistory.shared.locate(url) {
+            open(found, from: source, fragment: nil)
+            return
+        }
+        let alert = NSAlert()
+        alert.messageText = "“\(url.lastPathComponent)” can’t be found."
+        alert.informativeText = "It may have been deleted, or its disk may not be connected."
+        alert.addButton(withTitle: "OK")
+        alert.addButton(withTitle: "Remove from History")
+        if alert.runModal() == .alertSecondButtonReturn { MacHistory.shared.removeFile(url) }
+    }
+
+    @objc func openHistoryItem(_ sender: NSMenuItem) {
+        guard let url = sender.representedObject as? URL else { return }
+        openHistory(url, from: NSApp.keyWindow)
+    }
+
+    @objc func reopenLastClosed(_ sender: Any?) {
+        guard let url = MacHistory.shared.takeLastClosed() else { return }
+        openHistory(url, from: NSApp.keyWindow)
+    }
+
+    @objc func clearHistory(_ sender: Any?) {
+        let alert = NSAlert()
+        alert.messageText = "Clear all history?"
+        alert.informativeText = "This also clears Open Recent. The files stay on your Mac."
+        alert.addButton(withTitle: "Clear History")
+        alert.addButton(withTitle: "Cancel")
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        MacHistory.shared.clear()
+        clearRecentDocuments(sender)
+    }
+
+    override func validateUserInterfaceItem(_ item: any NSValidatedUserInterfaceItem) -> Bool {
+        switch item.action {
+        case #selector(openHistoryItem(_:)): true
+        case #selector(reopenLastClosed(_:)): MacHistory.shared.canReopen
+        case #selector(clearHistory(_:)): !MacHistory.shared.record.isEmpty || !recentDocumentURLs.isEmpty
+        default: super.validateUserInterfaceItem(item)
         }
     }
 

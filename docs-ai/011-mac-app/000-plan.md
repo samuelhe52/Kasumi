@@ -21,7 +21,7 @@ platform-neutral. There is no Mac app target.
   text files, one document per window, with windows grouped as native macOS tabs.
 - Opening a file from any route adds a native tab without a visible flash, and
   opening a file that is already open selects its tab.
-- A compact leading navigator with Recent and Workspace tabs, and a trailing
+- A compact leading navigator with History and Workspace tabs, and a trailing
   compact outline.
 - A per-document source mode with a plain `NSTextView` editor that keeps the
   reading place when switching modes.
@@ -87,7 +87,7 @@ AppKit owns documents and windows; SwiftUI draws their content. Types in
 ### Panes
 
 - Navigator: leading native sidebar ([003](003-window-split-and-panes.md)) with compact
-  Recent and Workspace tabs: the newest eight documents, and the files in the
+  History and Workspace tabs: opened files by day ([014](014-file-history.md)), and the files in the
   active file's folder (`.md`, `.markdown`, `.mdown`, `.mkd`, `.txt`, `.text`, name order). Clicking opens or
   activates the file's tab.
 - Outline: trailing inspector reusing `ReaderOutline` with compact, single-line
@@ -122,6 +122,7 @@ mode switch.
 | Format (source) | Bold ⌘B, Italic ⌘I, Link ⌘K, Heading 1–6 ⌥⌘1–⌥⌘6, Code, Quote |
 | View | Navigator ⌃⌘S, Outline ⌥⌘0, Source ⌘/, Actual Size ⌘0, Zoom In ⌘+, Zoom Out ⌘−, Full Screen ⌃⌘F |
 | Window | Tab 1–8 ⌘1–⌘8, last tab ⌘9, next/previous tab ⇧⌘] / ⇧⌘[, ⌥⌘→ / ⌥⌘←, ⌃⇥ / ⌃⇧⇥ |
+| History | Reopen Last Closed File ⇧⌘T, Show All History ⌘Y, Clear History |
 | Go | Next Heading ⌥⌘↓, Previous Heading ⌥⌘↑ |
 | Kasumi | Settings ⌘, (appearance, spacing, fonts), Quit ⌘Q |
 
@@ -143,7 +144,7 @@ Markdown files open as documents.
 | Native AppKit target, not Catalyst | Catalyst would use the UIKit reader and drop the existing AppKit reader, its `NSTextFinder` Find and Mac scrolling. |
 | macOS 26 minimum | Maintainer choice, once no macOS 27-only API was needed. |
 | Not sandboxed, Developer ID only | Maintainer choice. Relative images and the folder navigator read sibling files without folder grants or security-scoped bookmarks. Mac App Store distribution is out of scope. |
-| Navigator: recents plus the active file's folder | Maintainer kept the proposed default over a folder tree with Open Folder, or recents only. |
+| Navigator: recents plus the active file's folder | Maintainer kept the proposed default over a folder tree with Open Folder, or recents only. History later replaced recents; see [014](014-file-history.md). |
 | Mode switch keeps the reading place | Maintainer kept the proposed default; it adds two public reader APIs that iOS can adopt later. |
 | ⌘1–⌘9 select tabs; panes on ⌃⌘S and ⌥⌘0, source on ⌘/ | Maintainer kept browser-style number keys for tabs and asked for other pane and source keys. ⌃⌘S is the system sidebar key, ⌥⌘0 matches the iPad outline key, and ⌘/ was chosen for source mode. The initial proposal used ⌘1/⌘2/⌘3. |
 
@@ -183,3 +184,4 @@ Markdown files open as documents.
 - Updated 2026-11-27: add Copy Document As and a native Export sheet in the menu bar — see [Mac export and copy](../008-reader-export/003-mac-export-and-copy.md).
 - Updated 2026-11-30: ⇧⌘P command panel built from the menu bar — see [012-command-panel.md](012-command-panel.md).
 - Updated 2026-11-30: command panel frecency ranking and grey-selection styling — see [013-command-panel-ranking.md](013-command-panel-ranking.md).
+- Updated 2026-12-23: app-owned file history in the sidebar and a History menu, replacing the Recent tab — see [014-file-history.md](014-file-history.md).

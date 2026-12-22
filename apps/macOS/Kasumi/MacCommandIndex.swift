@@ -23,6 +23,7 @@ enum MacCommandIndex {
             }
             guard let action = item.action,
                 action != #selector(MacDocumentWindowController.showCommandPanel(_:)),
+                action != #selector(MacDocumentController.openHistoryItem(_:)),
                 !(menu === NSApp.windowsMenu && action == #selector(NSWindow.makeKeyAndOrderFront(_:)))
             else { return [] }
             return [MacCommandEntry(
