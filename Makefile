@@ -39,7 +39,7 @@ NATIVE_INPUTS := scripts/build-native rust-toolchain.toml \
 
 .DEFAULT_GOAL := help
 .PHONY: help format native native-local native-release build test test-ios app run-sim run-device launch-sim test-syntax-native syntax-notices render app-check app-check-sim check clean benchmark-typography reflow-lab run-reflow-lab check-reflow-lab check-reader-scrolling check-reflow-scrolling check-fast-reflow-scrolling benchmark-build benchmark-corpus benchmark-self-check benchmark-reader benchmark-reader-full benchmark-reflow-lab
-.PHONY: check-native-consumer app-mac app-check-mac mac-dmg run-mac
+.PHONY: check-native-consumer app-mac app-check-mac mac-dmg run-mac install-mac
 
 help: ## List available targets
 	@awk 'BEGIN { FS = ":.*## " } /^[a-z-]+:.*## / { printf "  %-8s %s\n", $$1, $$2 }' $(MAKEFILE_LIST)
@@ -123,6 +123,16 @@ mac-dmg: ## Build a Developer ID signed, notarized Kasumi for Mac DMG (NOTARY_PR
 run-mac: app-mac ## Build and relaunch the native macOS app
 	@pkill -f "$(abspath $(MAC_APP_PATH))/Contents/MacOS/" && sleep 1; \
 		open -n "$(MAC_APP_PATH)"
+
+# The pattern's backslash keeps pgrep from matching the recipe's own shell.
+install-mac: CONFIGURATION = Release
+install-mac: app-mac ## Build a Release Mac app, install it in /Applications and relaunch
+	@pkill -f 'Kasumi\.app/Contents/MacOS/'; \
+		while pgrep -f 'Kasumi\.app/Contents/MacOS/' >/dev/null; do sleep 0.5; done
+	rm -rf /Applications/Kasumi.app
+	ditto "$(MAC_APP_PATH)" /Applications/Kasumi.app
+	codesign --verify --deep --strict /Applications/Kasumi.app
+	open /Applications/Kasumi.app
 
 app: native ## Build the iOS app for the simulator
 	xcodebuild -project apps/iOS/Kasumi.xcodeproj -scheme Kasumi \
