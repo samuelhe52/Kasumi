@@ -528,9 +528,12 @@ func twoColumnPDFFitsTheLastTermOfWideMath(delimiter: String) throws {
 @Suite struct CompactExportTests {
     private let columnWidth: CGFloat = 272
 
-    private func layout(_ source: String) throws -> DocumentLayout {
-        let preset = try #require(ExportPreset.builtins(for: .pdf).first { $0.id == "hyper" })
-        var style = preset.configuration.resolvedStyle(RenderStyle()).typography
+    private func layout(
+        _ source: String, paragraphs: TypographySpacing.ParagraphStyle = .indented
+    ) throws -> DocumentLayout {
+        var configuration = try #require(ExportPreset.builtins(for: .pdf).first { $0.id == "hyper" }).configuration
+        configuration.spacing?.paragraphStyle = paragraphs
+        var style = configuration.resolvedStyle(RenderStyle()).typography
         style.limitWidth = false
         return DocumentTypesetter.layout(DocumentParser.parse(source), width: columnWidth, style: style, insets: .zero)
     }
@@ -543,7 +546,7 @@ func twoColumnPDFFitsTheLastTermOfWideMath(delimiter: String) throws {
 
     @Test func listItemsAndHanLinesFollowTheRequestedLineSpacing() throws {
         let text = String(repeating: "计算机硬件由存储器和运算器组成", count: 4)
-        let layout = try layout("- \(text)\n- 第二代\n  - 晶体管\n- 第三代\n\n正文段落。")
+        let layout = try layout("- \(text)\n- 第二代\n  - 晶体管\n- 第三代\n- 第四代")
         let positions = baselines(layout)
         #expect(positions.count > 6)
         for (above, below) in zip(positions, positions.dropFirst()) { #expect(abs(below - above - 9 * 1.25) < 0.01) }
@@ -551,6 +554,24 @@ func twoColumnPDFFitsTheLastTermOfWideMath(delimiter: String) throws {
         // Declared Han heights overlap here; the lines must still paginate apart.
         let pages = try DocumentPaginator.pages(for: layout, contentHeight: 36)
         #expect(pages.count > 2 && pages.allSatisfy { $0.scale == 1 })
+    }
+
+    /// Extra space before each line after the first, in ems, with each paragraph style.
+    @Test(arguments: [
+        ("text\n\n- a\n- b\n  - c\n- d\n\ntext", [0.75, 0, 0, 0, 0.75], [0.75, 0, 0, 0, 0.75]),
+        ("1. a\r\n2. b\r\n\r\n3. c", [0.75, 0.75], [0, 0]),
+        ("- a\n  - b\n  - c\n\n- d\n\n  e", [0, 0, 0.75, 0.75], [0, 0, 0, 0.75]),
+        ("> - a\n> - b", [0], [0]), ("> - a\n>\n> - b", [0.75], [0])
+    ])
+    func listsStandApartAndOnlyLooseItemsAreSpacedLikeParagraphs(
+        source: String, spaced: [Double], indented: [Double]
+    ) throws {
+        for (style, gaps) in [(TypographySpacing.ParagraphStyle.spaced, spaced), (.indented, indented)] {
+            let positions = baselines(try layout(source, paragraphs: style))
+            let extra = zip(positions, positions.dropFirst()).map { Double($1 - $0) / 9 - 1.25 }
+            #expect(extra.count == gaps.count)
+            for (gap, expected) in zip(extra, gaps) { #expect(abs(gap - expected) < 0.01) }
+        }
     }
 
     @Test(arguments: [

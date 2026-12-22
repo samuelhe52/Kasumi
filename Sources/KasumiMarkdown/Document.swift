@@ -22,6 +22,8 @@ struct InlineRun: Equatable, Sendable {
 }
 
 struct DocumentBlock: Identifiable, Sendable {
+    enum ListSpacing: Sendable { case tight, loose }
+
     enum Kind: String, Sendable { case paragraph, heading, quote, code, rule, table, image, math, diagram }
 
     struct Container: Sendable {
@@ -38,6 +40,8 @@ struct DocumentBlock: Identifiable, Sendable {
     var alignment: ParagraphAlignment?
     var level: Int = 0
     var prefix = ""
+    /// How this block follows the previous one inside a list; nil if it starts a list or is outside one.
+    var listSpacing: ListSpacing? = nil
     /// Index of the innermost container in ParsedDocument.containers.
     var containerID: Int? = nil
     var language: String?
@@ -131,6 +135,33 @@ enum DocumentParser {
             }
             let leadingIndent = max(0, column - parentColumn)
             return leadingIndent + MarkdownExtensions.listItemWidth(bytes[marker...], at: column)
+        }
+        lazy var lineStarts: [String.Index] = {
+            var starts = [bytes.startIndex]
+            var index = bytes.startIndex
+            while index < bytes.endIndex {
+                let byte = bytes[index]
+                bytes.formIndex(after: &index)
+                if byte == 10 || byte == 13 && (index == bytes.endIndex || bytes[index] != 10) { starts.append(index) }
+            }
+            return starts
+        }()
+        func followsBlankLine(_ node: any Markup, quoteDepth: Int) -> Bool {
+            guard let line = node.range?.lowerBound.line, line > 1, line <= lineStarts.count else { return false }
+            var quotes = quoteDepth
+            return bytes[lineStarts[line - 2]..<lineStarts[line - 1]].allSatisfy { byte in
+                if byte == 62 { quotes -= 1 }
+                return byte == 62 ? quotes >= 0 : [9, 10, 13, 32].contains(byte)
+            }
+        }
+        // One blank line between items makes the whole list loose, as in CommonMark.
+        func walkItems(of list: any Markup, quoteDepth: Int, listDepth: Int, marker: (Int) -> String) {
+            let isTight = !list.children.dropFirst().contains { followsBlankLine($0, quoteDepth: quoteDepth) }
+            for (index, item) in list.children.enumerated() {
+                let first = blocks.count
+                walk(item, quoteDepth: quoteDepth, listDepth: listDepth + 1, prefix: marker(index))
+                if index > 0, first < blocks.count { blocks[first].listSpacing = isTight ? .tight : .loose }
+            }
         }
         func append(
             _ node: any Markup, kind: DocumentBlock.Kind, runs: [InlineRun], level: Int = 0, prefix: String = "",
@@ -248,17 +279,13 @@ enum DocumentParser {
                 }
             case let list as OrderedList:
                 withContainer(.list) {
-                    for (index, item) in list.children.enumerated() {
-                        walk(
-                            item, quoteDepth: quoteDepth, listDepth: listDepth + 1,
-                            prefix: "\(list.startIndex + UInt(index)).")
+                    walkItems(of: list, quoteDepth: quoteDepth, listDepth: listDepth) {
+                        "\(list.startIndex + UInt($0))."
                     }
                 }
             case is UnorderedList:
                 withContainer(.list) {
-                    for child in node.children {
-                        walk(child, quoteDepth: quoteDepth, listDepth: listDepth + 1, prefix: "•")
-                    }
+                    walkItems(of: node, quoteDepth: quoteDepth, listDepth: listDepth) { _ in "•" }
                 }
             case let item as ListItem:
                 var marker = prefix
@@ -268,7 +295,12 @@ enum DocumentParser {
                 if let check = item.checkbox ?? task { marker = check == .checked ? "☑" : "☐" }
                 withContainer(.item(marker: marker, sourceIndent: sourceIndent(for: item))) {
                     for (index, child) in item.children.enumerated() {
+                        let first = blocks.count
                         walk(child, quoteDepth: quoteDepth, listDepth: listDepth, prefix: index == 0 ? marker : "")
+                        if index > 0, first < blocks.count {
+                            blocks[first].listSpacing =
+                                followsBlankLine(child, quoteDepth: quoteDepth) ? .loose : .tight
+                        }
                     }
                 }
             case let html as HTMLBlock:

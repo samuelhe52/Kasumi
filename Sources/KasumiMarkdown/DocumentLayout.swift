@@ -720,14 +720,22 @@ enum DocumentTypesetter {
                         introductions.insert(paragraphs.count - 1)
                     }
                 }
-                // Markers separate list items as an indent separates paragraphs, so
-                // the indented style spaces both alike.
-                let nextIsItem = next?.prefix.isEmpty == false && next?.kind == block.kind && !isCode
-                let spaceAfter =
-                    bodyParagraph && nextIsBody
-                    ? style.paraSpaceBetween
-                    : nextIsItem || (nextIsBody && !block.prefix.isEmpty) || next?.kind == .math
-                        ? min(style.paraSpaceBetween, style.paraSpaceAfter) : style.paraSpaceAfter
+                let spaceAfter: Double
+                if let next, next.kind == block.kind, !isCode, let spacing = next.listSpacing {
+                    // Items of a tight list are lines, not paragraphs. In a loose list, markers
+                    // separate them as an indent separates paragraphs.
+                    spaceAfter =
+                        spacing == .tight
+                        ? 0
+                        : next.prefix.isEmpty
+                            ? style.paraSpaceAfter : min(style.paraSpaceBetween, style.paraSpaceAfter)
+                } else if bodyParagraph && nextIsBody {
+                    spaceAfter = style.paraSpaceBetween
+                } else if next?.kind == .math {
+                    spaceAfter = min(style.paraSpaceBetween, style.paraSpaceAfter)
+                } else {
+                    spaceAfter = style.paraSpaceAfter
+                }
                 y += style.size * spaceAfter
             }
         }
