@@ -522,7 +522,10 @@ fileprivate final class MathLayoutEngine {
             for row in boxes { for (i, b) in row.enumerated() { widths[i] = max(widths[i], b.width) } }
             var result = MathBox()
             var down: CGFloat = 0
-            for row in boxes {
+            // TeX opens up displayed alignments by \jot, 3 pt at 10 pt.
+            let rowGap = displayCells ? size * 0.3 : 0
+            for (rowIndex, row) in boxes.enumerated() {
+                if rowIndex > 0 { down += rowGap }
                 let strut = size * 7 / 6
                 let ascent = max(strut * 0.7, row.map(\.ascent).max() ?? 0)
                 let descent = max(strut * 0.3, row.map(\.descent).max() ?? 0)
