@@ -1,6 +1,6 @@
 # Kasumi docs-ai rules
 
-These add Kasumi specifics to the `write-ai-doc` skill.
+These add Kasumi specifics to the `docs-ai` skill.
 
 - Most work is a slice of a larger entry. Prefer amending the entry that owns the area over opening a new topic.
 - Keep [roadmap.md](roadmap.md) and [renderer gaps](002-rendering-engine/renderer-gaps.md) current in the same commit as the change. There is no status file; don't add one.

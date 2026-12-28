@@ -3,7 +3,7 @@
 /.agents/*
 !/.agents/skills/
 /.agents/skills/*
-!/.agents/skills/write-ai-doc/
+!/.agents/skills/docs-ai/
 !/.agents/skills/kasumi-release/
 !/.agents/skills/kasumi-app-release/
 /.codex/
