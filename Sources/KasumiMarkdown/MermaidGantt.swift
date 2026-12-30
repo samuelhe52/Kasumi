@@ -36,7 +36,7 @@ enum MermaidGantt {
         var exclusions = Exclusions()
         var excluded: [(String, Int)] = []
         var inclusive = false
-        var automaticID = 0
+        var anonymous: [Int] = []
         for (index, raw) in source.split(separator: "\n", omittingEmptySubsequences: false).enumerated().dropFirst() {
             let line = index + 1
             let text = raw.trimmingCharacters(in: .whitespaces)
@@ -55,9 +55,7 @@ enum MermaidGantt {
                 diagram.tickInterval = tick
             case "excludes":
                 guard !argument.isEmpty else { throw MermaidError.syntax(line: line) }
-                for token in argument.split(whereSeparator: { $0.isWhitespace || $0 == "," }) {
-                    excluded.append((String(token), line))
-                }
+                excluded.append((argument, line))
             case "weekend":
                 guard argument == "friday" || argument == "saturday" else { throw MermaidError.syntax(line: line) }
                 exclusions.weekend = argument == "friday" ? 6 : 7
@@ -80,15 +78,15 @@ enum MermaidGantt {
                     throw MermaidError.syntax(line: line)
                 }
                 guard rows.count < 256 else { throw MermaidError.tooLarge }
-                let id: String
                 if values.count == 3 {
-                    id = values.removeFirst()
+                    let id = values.removeFirst()
+                    guard !id.contains(where: \.isWhitespace), ids[id] == nil else {
+                        throw MermaidError.syntax(line: line)
+                    }
+                    ids[id] = rows.count
                 } else {
-                    automaticID += 1
-                    id = "task\(automaticID)"
+                    anonymous.append(rows.count)
                 }
-                guard !id.contains(where: \.isWhitespace), ids[id] == nil else { throw MermaidError.syntax(line: line) }
-                ids[id] = rows.count
                 rows.append(
                     Row(
                         label: label, section: section, tags: tags, line: line,
@@ -96,8 +94,14 @@ enum MermaidGantt {
             }
         }
         guard !rows.isEmpty else { throw MermaidError.empty }
+        // Explicit names take precedence even when declared after an anonymous task.
+        var automaticID = 0
+        for index in anonymous {
+            repeat { automaticID += 1 } while ids["task\(automaticID)"] != nil
+            ids["task\(automaticID)"] = index
+        }
         let format = try InputFormat(input.pattern, line: input.line)
-        for (token, line) in excluded { try exclusions.exclude(token, format: format, line: line) }
+        for (argument, line) in excluded { try exclusions.exclude(argument, format: format, line: line) }
         diagram.tasks = try schedule(rows, ids: ids, format: format, inclusive: inclusive, exclusions: &exclusions)
         return diagram
     }

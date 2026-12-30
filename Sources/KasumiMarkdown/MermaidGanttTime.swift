@@ -22,6 +22,7 @@ extension MermaidGantt {
     struct InputFormat {
         private let pattern: String
         private let formatter: DateFormatter?
+        var wordCount: Int { pattern.split(whereSeparator: \.isWhitespace).count }
 
         init(_ pattern: String, line: Int) throws {
             self.pattern = pattern
@@ -116,13 +117,31 @@ extension MermaidGantt {
         var dates = Set<Date>()
         private var remainingDays = 65_536
 
-        mutating func exclude(_ token: String, format: InputFormat, line: Int) throws {
-            if token == "weekends" {
-                weekends = true
-            } else if let index = calendar.weekdaySymbols.firstIndex(where: { $0.lowercased() == token }) {
-                weekdays.insert(index + 1)
-            } else {
-                dates.insert(calendar.startOfDay(for: try format.date(token, line: line)))
+        private var isoDate: InputFormat?
+
+        mutating func exclude(_ argument: String, format: InputFormat, line: Int) throws {
+            let width = format.wordCount
+            for group in argument.split(separator: ",") {
+                var words = group.split(whereSeparator: \.isWhitespace)[...]
+                while let first = words.first {
+                    let token = first.lowercased()
+                    if token == "weekends" {
+                        weekends = true
+                    } else if let index = calendar.weekdaySymbols.firstIndex(where: { $0.lowercased() == token }) {
+                        weekdays.insert(index + 1)
+                    } else if words.count >= width,
+                        let date = try? format.date(words.prefix(width).joined(separator: " "), line: line)
+                    {
+                        dates.insert(calendar.startOfDay(for: date))
+                        words.removeFirst(width)
+                        continue
+                    } else {
+                        // A bare ISO day can also exclude a holiday in a time-of-day chart.
+                        if isoDate == nil { isoDate = try InputFormat("YYYY-MM-DD", line: line) }
+                        dates.insert(try isoDate!.date(String(first), line: line))
+                    }
+                    words.removeFirst()
+                }
             }
         }
 
@@ -132,13 +151,13 @@ extension MermaidGantt {
             guard weekends || !weekdays.isEmpty || !dates.isEmpty else { return (end, end) }
             var finish = end
             var barEnd = end
-            var cursor = start.addingTimeInterval(day)
+            var cursor = calendar.startOfDay(for: start).addingTimeInterval(day)
             while cursor <= finish {
                 guard remainingDays > 0 else { throw MermaidError.tooLarge }
                 remainingDays -= 1
                 let weekday = calendar.component(.weekday, from: cursor)
                 if (weekends && (weekday == weekend || weekday == weekend % 7 + 1)) || weekdays.contains(weekday)
-                    || (!dates.isEmpty && dates.contains(calendar.startOfDay(for: cursor)))
+                    || dates.contains(cursor)
                 {
                     finish = try checked(finish.addingTimeInterval(day), line: line)
                 } else if cursor < finish {

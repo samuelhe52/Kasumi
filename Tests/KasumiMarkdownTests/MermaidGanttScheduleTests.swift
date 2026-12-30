@@ -40,6 +40,46 @@ import Testing
     #expect(tasks[1].end.timeIntervalSince(tasks[1].start) == 3 * 86_400)
 }
 
+@Test func ganttExplicitIDsTakePriorityOverAutomaticNames() throws {
+    let tasks = try MermaidGantt.parse(
+        """
+        gantt
+        First :2026-01-01, 1d
+        Second :task1, 2026-01-02, 2d
+        Third :1d
+        Follow :after task1, 1h
+        """
+    ).tasks
+    #expect(tasks[2].start == tasks[1].end)
+    #expect(tasks[3].start == tasks[1].end)
+}
+
+@Test func ganttOvernightWorkCrossesExcludedMidnights() throws {
+    let tasks = try MermaidGantt.parse(
+        """
+        gantt
+        dateFormat YYYY-MM-DD HH:mm
+        excludes weekends
+        Overnight :2026-01-02 18:00, 12h
+        Resume :1h
+        """
+    ).tasks
+    #expect(tasks[0].end.timeIntervalSince(tasks[0].start) == 60 * 3600)
+    #expect(tasks[1].start == tasks[0].end)
+}
+
+@Test func ganttExclusionsAcceptClockValuesAndWholeDaysTogether() throws {
+    let tasks = try MermaidGantt.parse(
+        """
+        gantt
+        dateFormat YYYY-MM-DD HH:mm
+        excludes 2026-01-06 00:00, 2026-01-07
+        Work :2026-01-05 12:00, 2d
+        """
+    ).tasks
+    #expect(tasks[0].end.timeIntervalSince(tasks[0].start) == 4 * 86_400)
+}
+
 @Test func ganttRejectsUnresolvableOrInvalidSchedules() {
     for source in [
         "A :a, after b, 2d\nB :b, after a, 1d", "A :after missing, 1d", "A :2026-02-29, 1d",
