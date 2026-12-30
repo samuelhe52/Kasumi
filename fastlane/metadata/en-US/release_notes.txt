@@ -1,3 +1,4 @@
-- Customize export appearance and page layout, including two-column PDFs.
-- Improved rendering for equations, nested lists, and SVG images.
-- The reader now fills the screen in landscape.
+- Read Mermaid Gantt charts and search for task names in your documents and exported PDFs.
+- PDF exports repeat column headings across pages and fit wide tables with fewer broken words.
+- Improved spacing in lists, Chinese text, and multiline equations.
+- Fixed missing bullets and numbers next to images, tables, and code blocks.
