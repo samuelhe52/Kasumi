@@ -34,7 +34,25 @@ import Testing
 }
 
 @Test func diagramExportPaintsSelectableLabelsAndDiagnostics() throws {
-    let doc = DocumentParser.parse("```mermaid\ngraph LR\nA[Start] --> B[Finish]\n```\n\n```mermaid\ngantt\nTask\n```")
+    let doc = DocumentParser.parse(
+        """
+        ```mermaid
+        graph LR
+        A[Start] --> B[Finish]
+        ```
+
+        ```mermaid
+        gantt
+        title Release
+        Build :done, build, 2026-01-01, 2d
+        Ship :milestone, after build, 0d
+        ```
+
+        ```mermaid
+        timeline
+        2026 : Task
+        ```
+        """)
     let url = FileManager.default.temporaryDirectory.appendingPathComponent("mermaid-\(UUID().uuidString).pdf")
     defer { try? FileManager.default.removeItem(at: url) }
     try DocumentExporter.writePDF(doc, style: Typography(), to: url)
@@ -43,8 +61,10 @@ import Testing
     let text = (0..<pdf.pageCount).compactMap { pdf.page(at: $0)?.string }.joined(separator: "\n")
     #expect(text.contains("Start") && text.contains("Finish"))
     #expect(!text.contains("A[Start]"))
+    #expect(text.contains("Release") && text.contains("Build") && text.contains("Ship"))
+    #expect(!text.contains("after build"))
     #expect(text.contains("unsupported diagram type"))
-    #expect(text.contains("gantt") && text.contains("Task"))
+    #expect(text.contains("timeline") && text.contains("Task"))
 }
 
 @Test func diagramPreprocessingRetainsDiagnosticLineNumbers() throws {

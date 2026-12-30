@@ -91,13 +91,43 @@ erDiagram
   }
 ```
 
-## Unsupported syntax
+## Gantt
 
 ```mermaid
 gantt
-  title A schedule
-  dateFormat YYYY-MM-DD
-  Task :2026-01-01, 1d
+    dateFormat X
+    axisFormat %Ss
+    section First
+    Recording    :0, 5
+    Decoding     :5, 8
+    AI cleanup   :8, 12
+    Paste        :12, 13
+    section Second
+    Recording    :5, 10
+    Decoding     :10, 12
+    AI cleanup   :12, 14
+    Paste        :14, 15
+```
+
+```mermaid
+gantt
+    title Release schedule
+    dateFormat YYYY-MM-DD
+    axisFormat %b %d
+    excludes weekends
+    section Development
+    Design     :done, design, 2026-01-01, 2d
+    Build      :active, build, after design, 3d
+    section Launch
+    Review     :crit, review, after build, 2d
+    Ship       :milestone, after review, 0d
+```
+
+## Unsupported syntax
+
+```mermaid
+timeline
+  2026 : Release
 ```
 
 ## Invalid syntax

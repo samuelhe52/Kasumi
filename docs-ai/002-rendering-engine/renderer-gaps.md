@@ -45,6 +45,8 @@ that fixes it; add one when a limitation is found and not fixed.
 - Diagrams: rich HTML labels and sequence actor link menus are unsupported.
   Rendered labels support selection and Find. Flowchart and class nodes
   support URL links. See [diagram interactions](027-diagram-interactions.md).
+  [Gantt](039-mermaid-gantt.md) uses a static UTC schedule. Compact rows,
+  vertical markers, live today markers and custom CSS are unsupported.
 - Tables: document-based exports fit every column to the page. They shrink the text
   to as little as 60% before breaking words; see [compact layout](../008-reader-export/006-compact-layout.md). Compact tables are centered; overflowing reader
   tables start at the left edge of the reading measure. Snapshot image exports

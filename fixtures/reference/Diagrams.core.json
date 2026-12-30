@@ -1284,27 +1284,6 @@
       }
     },
     {
-      "name": "unsupported-gantt",
-      "source": "gantt\ntitle Test\ndateFormat YYYY-MM-DD\nTask :2026-01-01, 1d",
-      "source_sha256": "5739d20a934d14904ec4913ddf564438c64b7f603fa75e3916d2776eec728df4",
-      "result": {
-        "kind": 0,
-        "request_status": 1,
-        "request_source_range": [0, 5],
-        "fallback": {
-          "reason": 1,
-          "subject": 4,
-          "line": 0
-        },
-        "measurements": [],
-        "status": 1,
-        "bounds": [0, 0, 0, 0],
-        "next_request_count": 0,
-        "commands": [],
-        "paths": []
-      }
-    },
-    {
       "name": "invalid-flow",
       "source": "graph LR\nA[",
       "source_sha256": "2e00944c7f6971581c35505ade653fbd9381e944b3649cfc51b1168e41eddd1a",

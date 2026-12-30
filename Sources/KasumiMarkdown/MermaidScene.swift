@@ -190,6 +190,10 @@ enum MermaidTypesetter {
                 scene = try MermaidEntities.layout(
                     source: prepared.source, size: size, fontFamily: fontFamily, dark: dark, textStyle: textStyle,
                     theme: theme)
+            } else if header == "gantt" {
+                scene = try MermaidGantt.layout(
+                    source: prepared.source, textStyle: textStyle ?? .uniform(size: size, fontFamily: fontFamily),
+                    palette: MermaidPalette(dark: dark, theme: theme), fallbackTitle: prepared.title)
             } else if header.hasPrefix("pie") {
                 scene = try MermaidPie.layout(
                     source: prepared.source, size: size, fontFamily: fontFamily, dark: dark, textStyle: textStyle,
@@ -201,7 +205,7 @@ enum MermaidTypesetter {
             } else {
                 let name = header.split(whereSeparator: \.isWhitespace).first.map(String.init) ?? ""
                 let unsupported = [
-                    "gantt", "xychart-beta", "xychart", "radar-beta", "quadrantChart", "timeline", "sankey-beta",
+                    "xychart-beta", "xychart", "radar-beta", "quadrantChart", "timeline", "sankey-beta",
                     "packet-beta", "C4Context", "C4Container", "gitGraph", "block-beta", "journey",
                     "requirementDiagram", "treemap-beta", "architecture-beta", "zenuml", "kanban"
                 ]
@@ -216,7 +220,7 @@ enum MermaidTypesetter {
             }
         }
         if let title = prepared.title, !title.isEmpty, !header.hasPrefix("pie"), header != "mindmap",
-            header != "treeView-beta"
+            header != "treeView-beta", header != "gantt"
         {
             let sequence = header.hasPrefix("sequenceDiagram")
             let role =
