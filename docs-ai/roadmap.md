@@ -161,6 +161,8 @@ Retained after milestone closure; not prerequisites for starting Reader 2:
   [002.027](002-rendering-engine/027-diagram-interactions.md).
 - Native Mermaid Gantt charts support elapsed time and calendar schedules in
   the reader and exports. See [002.039](002-rendering-engine/039-mermaid-gantt.md).
+- Heiti emphasis and bold now use separate weights even when one face is missing.
+  See [005.005](005-cjk-font-availability/005-exact-heiti-faces.md).
 - The missing-glyph fallback uses a hollow square as of 2026-11-18.
   See [002.028](002-rendering-engine/028-missing-glyphs.md).
 - Basic README HTML, inline subscript and superscript, and SVG images share the

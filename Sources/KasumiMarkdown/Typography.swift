@@ -149,7 +149,6 @@ struct Typography: Codable, Equatable, Sendable {
             let face = CJKFontFace.resolve(
                 family: hanFamily, strong: strong, emphasis: emphasis, heading: heading, italic: italic,
                 heavy: profileValues.resolved(.cjkStrongFace).string!)
-            var names = face.map { [$0.name] } ?? []
             let kai =
                 face.map { $0.name.hasPrefix("STKaiti") ? $0.name : nil }
                 ?? (CJKFontFace.openKaiApplies(family: hanFamily, emphasis: emphasis, heading: heading, italic: italic)
@@ -157,10 +156,14 @@ struct Typography: Codable, Equatable, Sendable {
             if let kai {
                 // Apple's Kaiti first unless the caller prefers the open Kai face.
                 let open = CJKFontFace.openKai(strong: strong)
-                names = preferOpenKai ? [open, kai] : [kai, open]
-            }
-            for name in names {
-                if let font = PlatformFonts.named(name, size: pointSize) { return font }
+                let (first, second) = preferOpenKai ? (open, kai) : (kai, open)
+                if let font = CJKFontFace.font(named: first, size: pointSize)
+                    ?? CJKFontFace.font(named: second, size: pointSize)
+                {
+                    return font
+                }
+            } else if let face, let font = CJKFontFace.font(named: face.name, size: pointSize) {
+                return font
             }
         }
         let base: PlatformFont

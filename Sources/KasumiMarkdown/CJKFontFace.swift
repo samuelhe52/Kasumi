@@ -36,6 +36,23 @@ struct CJKFontFace {
         return .init(name: song ? "STSongti-SC-Regular" : "PingFangSC-Regular", baselineDelta: 0)
     }
 
+    /// Core Text can match the STHeiti family to its lighter STXihei face, or
+    /// map Heiti SC names to PingFang on iOS. Neither is an exact match (docs-ai 005.005).
+    static func font(
+        named name: String, size: CGFloat, lookup: (String, CGFloat) -> PlatformFont? = PlatformFonts.named
+    ) -> PlatformFont? {
+        func exact(_ candidate: String) -> PlatformFont? {
+            guard let font = lookup(candidate, size), font.fontName == candidate else { return nil }
+            return font
+        }
+        if let font = exact(name) { return font }
+        switch name {
+        case "STXihei": return exact("STHeitiSC-Light")
+        case "STHeiti": return exact("STHeitiSC-Medium")
+        default: return nil
+        }
+    }
+
     /// The open Kai face that replaces Apple's Kaiti when that on-demand face is
     /// missing. Medium is the family's heaviest face and stands in for bold.
     static func openKai(strong: Bool) -> String { strong ? "LXGWWenKaiLite-Medium" : "LXGWWenKaiLite-Regular" }

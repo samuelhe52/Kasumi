@@ -92,3 +92,5 @@ of them were listed as downloadable on the iOS 27.2 simulator (2026-11-16).
 - Updated 2026-11-16: replaced the first-run sheet and automatic downloads with
   a missing-font alert leading to font management — see
   [004-font-offer-alert.md](004-font-offer-alert.md).
+- Updated 2026-12-30: Keep Heiti emphasis and bold distinct with partially installed fonts — see
+  [005-exact-heiti-faces.md](005-exact-heiti-faces.md).

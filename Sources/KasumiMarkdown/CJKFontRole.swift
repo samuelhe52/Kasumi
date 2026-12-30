@@ -34,7 +34,7 @@ enum CJKFontRole {
         case "STSongti-SC-Bold": name = "SimSong-Bold"
         default: return nil
         }
-        guard let font = PlatformFonts.named(name, size: hanFont.pointSize), font.fontName == name else { return nil }
+        guard let font = CJKFontFace.font(named: name, size: hanFont.pointSize) else { return nil }
         let units = Array(String(scalar).utf16)
         var glyphs = [CGGlyph](repeating: 0, count: units.count)
         guard CTFontGetGlyphsForCharacters(font as CTFont, units, &glyphs, units.count), glyphs.allSatisfy({ $0 != 0 })

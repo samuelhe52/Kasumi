@@ -103,6 +103,27 @@ func profileFontsUseReferenceSCFacesAndLatinRelativeBaselines() throws {
     try checkProfileEmphasisFaces(emphasis)
 }
 
+@Test func partialHeitiInstallationPreservesWeightAndRejectsAliases() throws {
+    #if os(macOS)
+        // An STHeiti name request matches the family's light face when only STXihei is installed.
+        let xihei = try #require(PlatformFonts.named("STXihei", size: 16))
+        let strong = CJKFontFace.font(named: "STHeiti", size: 16) { name, size in
+            name == "STHeiti" ? xihei : PlatformFonts.named(name, size: size)
+        }
+        let emphasis = CJKFontFace.font(named: "STXihei", size: 16) { name, size in
+            name == "STXihei" ? nil : PlatformFonts.named(name, size: size)
+        }
+        #expect(strong?.fontName == "STHeitiSC-Medium")
+        #expect(emphasis?.fontName == "STHeitiSC-Light")
+    #endif
+    // iOS can return PingFang for a Heiti SC request. Let the caller pick its native fallback.
+    let pingFang = try #require(PlatformFonts.named("PingFangSC-Medium", size: 16))
+    let alias = CJKFontFace.font(named: "STHeiti", size: 16) { name, _ in
+        name == "STHeiti" ? nil : pingFang
+    }
+    #expect(alias == nil)
+}
+
 @Test func profileLatinFacesAndEmptyFamiliesResolveWithoutCJKFonts() throws {
     let pagella = Typography().applying(BuiltinProfiles.all[1].effective)
     #expect(pagella.font().fontName == "TeXGyrePagella-Regular")

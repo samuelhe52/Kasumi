@@ -12,7 +12,8 @@ that fixes it; add one when a limitation is found and not fixed.
   downloads them; without them, Songti falls back to Noto Serif SC/TC when
   registered, then PingFang. The open substitutes have no tuned face table, so
   their heavy, Fangsong and Xihei faces stay generic. See
-  [005](../005-cjk-font-availability/000-plan.md).
+  [005](../005-cjk-font-availability/000-plan.md). For partially installed
+  Heiti families, see [exact face matching](../005-cjk-font-availability/005-exact-heiti-faces.md).
 - Punctuation: opt-in spacing/folding uses local Han context and skips paragraphs
   containing kana/Hangul; Han-only Japanese is ambiguous under this script
   heuristic. Code, math, links, numeric separators and footnote markers stay literal.
