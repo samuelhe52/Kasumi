@@ -260,7 +260,7 @@ fileprivate struct MathSnapshot: Decodable {
             data: nil, width: 96, height: 48, bitsPerComponent: 8, bytesPerRow: 96,
             space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue))
         context.translateBy(x: -arrow.x, y: 16)
-        box.draw(in: context, color: .white)
+        box.draw(in: context, color: CGColor(gray: 1, alpha: 1))
         return Data(bytes: try #require(context.data), count: 96 * 48)
     }
     var arrowOnly = box
