@@ -159,6 +159,8 @@ Retained after milestone closure; not prerequisites for starting Reader 2:
 - PDF link annotations and diagram interactions shipped on 2026-11-18.
   See [002.026](002-rendering-engine/026-pdf-links.md) and
   [002.027](002-rendering-engine/027-diagram-interactions.md).
+- Native Mermaid Gantt charts support elapsed time and calendar schedules in
+  the reader and exports. See [002.039](002-rendering-engine/039-mermaid-gantt.md).
 - The missing-glyph fallback uses a hollow square as of 2026-11-18.
   See [002.028](002-rendering-engine/028-missing-glyphs.md).
 - Basic README HTML, inline subscript and superscript, and SVG images share the

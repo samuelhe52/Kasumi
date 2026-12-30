@@ -152,9 +152,9 @@ func nativeFlowGeometry(_ name: String) throws {
     #expect(!literal.text.string.contains("\u{FFFC}"))
     #expect(literal.textMap.string.contains(source))
     let fallback = DocumentTypesetter.layout(
-        DocumentParser.parse("```mermaid\ngantt\nTask\n```"), width: 400, style: Typography())
+        DocumentParser.parse("```mermaid\ntimeline\n2026 : Task\n```"), width: 400, style: Typography())
     #expect(fallback.textMap.string.contains("Mermaid · not rendered:"))
-    #expect(fallback.textMap.string.contains("gantt\nTask"))
+    #expect(fallback.textMap.string.contains("timeline\n2026 : Task"))
     let old = Data("{\"size\":21,\"latinFamily\":\"Charter\",\"dark\":true}".utf8)
     var migrated = try JSONDecoder().decode(Typography.self, from: old)
     #expect(migrated.size == 21 && migrated.latinFamily == "Charter" && migrated.dark && migrated.mermaidEnabled)

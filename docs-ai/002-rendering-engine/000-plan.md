@@ -33,8 +33,9 @@ an attributed string laid out by Core Text alone provides.
   (`bdb5dea`, `3914150`).
 - Math: `MathParser.swift`, `MathLayout.swift`, `MathFont.swift` with bundled math
   font metrics (`fcb5351`, `9ad1e61`).
-- Diagrams: eight Mermaid families (`Mermaid*.swift`), with graph layout from the
-  pinned Dagre bridge in `packages/NativeDagre` (`5f77eee`, `b285445`).
+- Diagrams: eight original Mermaid families (`Mermaid*.swift`), with graph layout
+  from the pinned Dagre bridge in `packages/NativeDagre` (`5f77eee`, `b285445`).
+  [Gantt](039-mermaid-gantt.md) adds a ninth family with a shared time axis.
 - Profiles and presets: `TypographyProfile.swift`, `ProfileFileDocument.swift`,
   `ProfileLibrary.swift`; themes in `DocumentTheme.swift` (`2199837`, `80d8a99`,
   `09ddbfd`).
@@ -132,3 +133,4 @@ Library tests pass on macOS and the iOS simulator, including comparisons against
 - Updated 2026-12-17. Extract display math from paragraphs and preserve container boundaries. See [036-display-math.md](036-display-math.md).
 - Updated 2026-12-17. Pair display delimiters across subtraction lines and preserve formulas inside later list items. See [037-display-math-lists.md](037-display-math-lists.md).
 - Updated 2026-12-17. Indent quotes and lists in nesting order and draw one continuous bar per quote. See [038-quote-layout.md](038-quote-layout.md).
+- Updated 2026-12-30. Render native Mermaid Gantt charts. See [039-mermaid-gantt.md](039-mermaid-gantt.md).
