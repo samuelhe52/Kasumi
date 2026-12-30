@@ -99,6 +99,21 @@ import Testing
     #expect(tasks[0].end.timeIntervalSince(tasks[0].start) == 4 * 86_400)
 }
 
+@Test func ganttCalendarWordsCanStartTaskLabels() throws {
+    let chart = try MermaidGantt.parse(
+        """
+        gantt
+        title Support: 2026-01-03, 2d
+        section Rotation: East
+        weekend saturday
+        weekend coverage :2026-01-03, 2d
+        weekday review :1d
+        """)
+    #expect(chart.title == "Support: 2026-01-03, 2d")
+    #expect(chart.tasks.first?.section == "Rotation: East")
+    #expect(chart.tasks.map(\.label) == ["weekend coverage", "weekday review"])
+}
+
 @Test func ganttRejectsUnresolvableOrInvalidSchedules() {
     for source in [
         "A :a, after b, 2d\nB :b, after a, 1d", "A :after missing, 1d", "A :2026-02-29, 1d",

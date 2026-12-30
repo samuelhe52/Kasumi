@@ -59,13 +59,16 @@ enum MermaidGantt {
             case "excludes":
                 guard !argument.isEmpty else { throw MermaidError.syntax(line: line) }
                 excluded.append((argument, line))
-            case "weekend":
+            // Unlike free-text title and section directives, these take a weekday only.
+            // A colon belongs to a task such as "weekend coverage :2026-01-03, 1d".
+            case "weekend" where !text.contains(":"):
                 guard argument == "friday" || argument == "saturday" else { throw MermaidError.syntax(line: line) }
                 exclusions.weekend = argument == "friday" ? 6 : 7
             case "inclusiveEndDates": inclusive = true
             case "todayMarker" where argument == "off": break
             case "accTitle:", "accDescr:": break
-            case "click", "todayMarker", "weekday", "includes": throw MermaidError.unsupported(line: line)
+            case "weekday" where !text.contains(":"): throw MermaidError.unsupported(line: line)
+            case "click", "todayMarker", "includes": throw MermaidError.unsupported(line: line)
             default:
                 guard let colon = text.firstIndex(of: ":") else { throw MermaidError.syntax(line: line) }
                 let label = text[..<colon].trimmingCharacters(in: .whitespaces)
