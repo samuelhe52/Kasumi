@@ -54,6 +54,25 @@ import Testing
     #expect(tasks[3].start == tasks[1].end)
 }
 
+@Test func ganttSkipsClosedStartsBeforeResolvingDependencies() throws {
+    let tasks = try MermaidGantt.parse(
+        """
+        gantt
+        excludes weekends
+        Fixed :2026-01-02, 2026-01-03
+        Resume :1d
+        Work :work, 2026-01-03, 1d
+        Window :2026-01-02, until work
+        """
+    ).tasks
+    let monday = try #require(ISO8601DateFormatter().date(from: "2026-01-05T00:00:00Z"))
+    #expect(tasks[0].end == monday.addingTimeInterval(-2 * 86_400))
+    #expect(tasks[1].start == monday)
+    #expect(tasks[2].start == monday)
+    #expect(tasks[2].end == monday.addingTimeInterval(86_400))
+    #expect(tasks[3].end == monday)
+}
+
 @Test func ganttOvernightWorkCrossesExcludedMidnights() throws {
     let tasks = try MermaidGantt.parse(
         """

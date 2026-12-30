@@ -66,6 +66,12 @@ import Testing
     #expect(labels.last?.text == "17:53")
 }
 
+@Test func ganttSingleClockMilestoneShowsTimeInsteadOfEpochDate() throws {
+    let scene = try MermaidTypesetter.layout(
+        "gantt\ndateFormat HH:mm\nCheck :milestone, 17:49, 0d", size: 14, fontFamily: "Helvetica", dark: false)
+    #expect(scene.selectableLabels.map(\.text) == ["Check", "17:49"])
+}
+
 @Test func ganttBoundsDenseTicksAndPreservesDiagnosticLines() {
     #expect(throws: MermaidError.tooLarge) {
         try MermaidTypesetter.layout(

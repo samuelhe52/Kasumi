@@ -13,6 +13,7 @@ enum MermaidGantt {
 
     struct Diagram {
         var title: String?
+        var dateFormat = "YYYY-MM-DD"
         var axisFormat: AxisFormat?
         var tickInterval: Tick?
         var tasks: [Task] = []
@@ -32,7 +33,7 @@ enum MermaidGantt {
         var rows: [Row] = []
         var ids: [String: Int] = [:]
         var section: String?
-        var input = (pattern: "YYYY-MM-DD", line: 1)
+        var formatLine = 1
         var exclusions = Exclusions()
         var excluded: [(String, Int)] = []
         var inclusive = false
@@ -48,7 +49,9 @@ enum MermaidGantt {
             case "section":
                 guard !argument.isEmpty else { throw MermaidError.syntax(line: line) }
                 section = argument
-            case "dateFormat": input = (argument, line)
+            case "dateFormat":
+                diagram.dateFormat = argument
+                formatLine = line
             case "axisFormat": diagram.axisFormat = try AxisFormat(argument, line: line)
             case "tickInterval":
                 guard let tick = Tick(argument) else { throw MermaidError.unsupported(line: line) }
@@ -100,7 +103,7 @@ enum MermaidGantt {
             repeat { automaticID += 1 } while ids["task\(automaticID)"] != nil
             ids["task\(automaticID)"] = index
         }
-        let format = try InputFormat(input.pattern, line: input.line)
+        let format = try InputFormat(diagram.dateFormat, line: formatLine)
         for (argument, line) in excluded { try exclusions.exclude(argument, format: format, line: line) }
         diagram.tasks = try schedule(rows, ids: ids, format: format, inclusive: inclusive, exclusions: &exclusions)
         return diagram
@@ -151,7 +154,7 @@ enum MermaidGantt {
         }
 
         // Even a long forward chain must not grow the reader's call stack. Endpoint 2i
-        // is task i's start; 2i+1 is its finish, including trailing excluded days.
+        // is task i's start; 2i+1 is its finish.
         var dependents = [[Int]](repeating: [], count: boundaries.count)
         var waiting = [Int](repeating: 0, count: boundaries.count)
         var ready: [Int] = []
@@ -170,20 +173,25 @@ enum MermaidGantt {
             }
         }
         var dates = [Date](repeating: epoch, count: boundaries.count)
-        var barEnds = [Date?](repeating: nil, count: rows.count)
         while let endpoint = ready.popLast() {
             let task = endpoint / 2
             let line = rows[task].line
             switch boundaries[endpoint] {
-            case .date(let date): dates[endpoint] = date
-            case .after(let tasks): dates[endpoint] = tasks.lazy.map { dates[2 * $0 + 1] }.max()!
+            case .date(let date):
+                // Keep explicitly dated milestones and fixed ranges where the author put them.
+                if endpoint.isMultiple(of: 2), case .duration(let duration) = boundaries[endpoint + 1], !duration.isZero {
+                    dates[endpoint] = try exclusions.workStart(date, line: line)
+                } else {
+                    dates[endpoint] = date
+                }
+            case .after(let tasks):
+                let finish = tasks.lazy.map { dates[2 * $0 + 1] }.max()!
+                dates[endpoint] = try exclusions.workStart(finish, line: line)
             case .until(let tasks): dates[endpoint] = tasks.lazy.map { dates[2 * $0] }.min()!
             case .duration(let duration):
                 let start = dates[endpoint - 1]
                 let end = try duration.end(from: start, line: line)
-                let extended = try exclusions.extend(from: start, to: end, line: line)
-                barEnds[task] = extended.barEnd
-                dates[endpoint] = extended.finish
+                dates[endpoint] = try exclusions.extend(from: start, to: end, line: line)
             }
             for target in dependents[endpoint] {
                 waiting[target] -= 1
@@ -195,8 +203,7 @@ enum MermaidGantt {
             let start = dates[2 * index]
             let finish = dates[2 * index + 1]
             guard finish >= start else { throw MermaidError.syntax(line: row.line) }
-            return Task(
-                label: row.label, section: row.section, tags: row.tags, start: start, end: barEnds[index] ?? finish)
+            return Task(label: row.label, section: row.section, tags: row.tags, start: start, end: finish)
         }
     }
 }

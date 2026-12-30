@@ -11,8 +11,10 @@ Resolve starts and finishes separately. `after` takes the latest referenced
 finish, `until` the earliest start. A task with only a duration follows the
 preceding task. The first task needs a start or a dependency. Missing IDs,
 cycles and reversed ranges fall back to the source rather than inventing dates.
-An excluded weekend inside a task extends the bar. At the end of a task it
-leaves a gap before the next one. Explicit end dates stay fixed.
+Duration-based work and dependent starts skip excluded days before other
+tasks can reference them. A weekend inside a task extends the bar. At its
+end the weekend leaves a gap before the next task. Explicit end dates and
+explicitly dated zero-duration milestones stay fixed.
 
 Section rows share one time scale. A separate label column keeps short bars
 and milestones readable without covering the next task. The reader and PDF

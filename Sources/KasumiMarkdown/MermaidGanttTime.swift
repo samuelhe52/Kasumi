@@ -98,6 +98,13 @@ extension MermaidGantt {
             }
         }
 
+        var isZero: Bool {
+            switch self {
+            case .seconds(let seconds): seconds == 0
+            case .months(let months): months == 0
+            }
+        }
+
         func end(from start: Date, line: Int) throws -> Date {
             switch self {
             case .seconds(let seconds): return try checked(start.addingTimeInterval(seconds), line: line)
@@ -145,27 +152,38 @@ extension MermaidGantt {
             }
         }
 
-        // A weekend inside a task stretches its bar. A trailing weekend instead leaves a gap
-        // before the next dependent task. Explicit end dates never move.
-        mutating func extend(from start: Date, to end: Date, line: Int) throws -> (finish: Date, barEnd: Date) {
-            guard weekends || !weekdays.isEmpty || !dates.isEmpty else { return (end, end) }
+        private var isEmpty: Bool { !weekends && weekdays.isEmpty && dates.isEmpty }
+
+        private mutating func isExcluded(_ midnight: Date) throws -> Bool {
+            guard remainingDays > 0 else { throw MermaidError.tooLarge }
+            remainingDays -= 1
+            let weekday = calendar.component(.weekday, from: midnight)
+            return (weekends && (weekday == weekend || weekday == weekend % 7 + 1))
+                || weekdays.contains(weekday) || dates.contains(midnight)
+        }
+
+        mutating func workStart(_ date: Date, line: Int) throws -> Date {
+            guard !isEmpty else { return date }
+            var start = date
+            while try isExcluded(calendar.startOfDay(for: start)) {
+                start = try checked(start.addingTimeInterval(day), line: line)
+            }
+            return start
+        }
+
+        // Exclusions strictly inside a task stretch its bar. At the finish they instead
+        // leave a gap: the next task advances to a working day when resolving its start.
+        mutating func extend(from start: Date, to end: Date, line: Int) throws -> Date {
+            guard !isEmpty else { return end }
             var finish = end
-            var barEnd = end
             var cursor = calendar.startOfDay(for: start).addingTimeInterval(day)
-            while cursor <= finish {
-                guard remainingDays > 0 else { throw MermaidError.tooLarge }
-                remainingDays -= 1
-                let weekday = calendar.component(.weekday, from: cursor)
-                if (weekends && (weekday == weekend || weekday == weekend % 7 + 1)) || weekdays.contains(weekday)
-                    || dates.contains(cursor)
-                {
+            while cursor < finish {
+                if try isExcluded(cursor) {
                     finish = try checked(finish.addingTimeInterval(day), line: line)
-                } else if cursor < finish {
-                    barEnd = finish
                 }
                 cursor.addTimeInterval(day)
             }
-            return (finish, barEnd)
+            return finish
         }
     }
 }

@@ -11,7 +11,7 @@ extension MermaidGantt {
         let end = tasks.lazy.map(\.end).max()!
         let span = end.timeIntervalSince(start)
         let interval = diagram.tickInterval ?? .automatic(span: span)
-        let format = try diagram.axisFormat ?? AxisFormat(defaultFormat(span: span), line: 1)
+        let format = try diagram.axisFormat ?? AxisFormat(defaultFormat(span: span, input: diagram.dateFormat), line: 1)
         let ticks = try interval.dates(from: start, to: end)
 
         // A separate label column keeps short and overlapping tasks readable, including
@@ -120,8 +120,15 @@ extension MermaidGantt {
         return MermaidScene(bounds: bounds.insetBy(dx: -2, dy: -2), commands: commands)
     }
 
-    private static func defaultFormat(span: TimeInterval) -> String {
-        if span >= day || span == 0 { return "%Y-%m-%d" }
+    private static func defaultFormat(span: TimeInterval, input: String) -> String {
+        if span == 0 {
+            if input == "x" || input == "X" { return "%Y-%m-%d %H:%M:%S.%L" }
+            guard input.contains("H") else { return "%Y-%m-%d" }
+            let date = input.contains("Y") ? "%Y-%m-%d " : ""
+            let seconds = input.contains("S") ? ":%S.%L" : (input.contains("s") ? ":%S" : "")
+            return date + "%H:%M" + seconds
+        }
+        if span >= day { return "%Y-%m-%d" }
         if span < 1 { return "%S.%L" }
         return span < 3600 ? "%H:%M:%S" : "%H:%M"
     }
